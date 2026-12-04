@@ -653,7 +653,9 @@ fn run_tui(targets: CliTargets, mode: Option<SpectrumKind>) -> Result<()> {
     // query (`ESC[6n`) and aborts after ~2 s on terminals that do not answer it.
     // The alternate screen is already blank and the first draw repaints everything.
 
+    let had_inputs = !targets.files.is_empty() || !targets.candidates.is_empty();
     let mut app = App::new(targets.files, mode);
+    app.maybe_open_first_run_setup(had_inputs);
     if !targets.candidates.is_empty() {
         app.open_candidates(
             targets.query.clone().unwrap_or_default(),

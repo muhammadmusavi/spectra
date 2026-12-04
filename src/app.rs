@@ -769,7 +769,6 @@ impl App {
         let mut traces: Vec<Spectrum> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
         let status_msg;
-        let no_input_files = files.is_empty();
 
         for path in files.into_iter().take(8) {
             // A bare word such as `spectra butane` is a library name, not a path.
@@ -908,17 +907,25 @@ impl App {
             }
         }
 
-        // First-run wizard: only on a genuine empty launch, and never in unit
-        // tests (which construct `App::new(vec![], …)` and expect `Modal::None`).
-        if no_input_files && !cfg!(test) {
-            let statuses = crate::io::detect_installed_packs();
-            let total: usize = statuses.iter().map(|s| s.count).sum();
-            if total == 0 && !crate::io::has_seen_library_setup() {
-                app.modal = Modal::LibrarySetup(LibrarySetupState::new(true));
-            }
-        }
-
+        // First-run onboarding is intentionally NOT triggered here: `App::new` must
+        // stay deterministic for tests and library embedding. Interactive launchers
+        // call `maybe_open_first_run_setup` explicitly after construction.
         app
+    }
+
+    /// Open the First-Run Library Setup wizard when launching interactively on a
+    /// fresh machine with no downloaded reference spectra and no `setup_seen` marker.
+    pub fn maybe_open_first_run_setup(&mut self, had_cli_inputs: bool) {
+        if had_cli_inputs {
+            return;
+        }
+        let total_installed: usize = crate::io::detect_installed_packs()
+            .iter()
+            .map(|s| s.count)
+            .sum();
+        if total_installed == 0 && !crate::io::has_seen_library_setup() {
+            self.modal = Modal::LibrarySetup(LibrarySetupState::new(true));
+        }
     }
 
     /// Open the Library Manager, restoring live progress if a download is running.

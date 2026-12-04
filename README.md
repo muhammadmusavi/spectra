@@ -202,7 +202,7 @@ Prebuilt binaries for every supported platform are attached to each GitHub Relea
 
 ### Build & Install
 ```bash
-git clone https://github.com/thesaintlinusstd-max/spectra.git
+git clone https://github.com/muhammadmusavi/spectra.git
 cd spectra
 
 # 1) Terminal TUI (default, dependency-lean)
