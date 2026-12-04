@@ -970,8 +970,9 @@ impl App {
     pub fn recompute_integrations(&mut self) {        let Some(pt) = self.processed.get(self.active_trace).cloned() else {
             return;
         };
+        let kind = self.current_kind();
         for r in &mut self.integration_regions {
-            match integrate_spectrum_window(&pt.x, &pt.y, pt.y_unit, r.x_lo, r.x_hi) {
+            match integrate_spectrum_window(&pt.x, &pt.y, pt.y_unit, kind, r.x_lo, r.x_hi) {
                 Some((area, h)) => {
                     r.area = area;
                     r.peak_height = h;
@@ -1032,7 +1033,17 @@ impl App {
                                 peaks.iter().map(|(x, _)| (peak.x - *x).abs())
                             })
                             .fold(f64::INFINITY, f64::min);
-                        if *imp_dist <= poly_dist {
+                        let is_primary_lock = imp.name.contains("Residual")
+                            || imp.name.contains("Water")
+                            || imp.name.contains("Silicone");
+                        let margin = if is_primary_lock {
+                            0.0
+                        } else if is_carbon {
+                            0.30
+                        } else {
+                            0.015
+                        };
+                        if *imp_dist + margin < poly_dist || (is_primary_lock && *imp_dist <= poly_dist) {
                             let tag = if imp.name.contains("Residual") {
                                 self.nmr_solvent.label()
                             } else {
@@ -2356,9 +2367,9 @@ impl App {
         if !(hi - lo).is_finite() || hi - lo < 1e-9 {
             return None;
         }
-        let (area, peak_height) =
-            integrate_spectrum_window(&pt.x, &pt.y, pt.y_unit, lo, hi)?;
         let kind = self.current_kind();
+        let (area, peak_height) =
+            integrate_spectrum_window(&pt.x, &pt.y, pt.y_unit, kind, lo, hi)?;
         let center = 0.5 * (lo + hi);
         let peak_xs: Vec<f64> = self.auto_peaks.iter().map(|p| p.x).collect();
         let label = best_peak_label_in_context(kind, center, &peak_xs, self.nmr_solvent);
@@ -2509,9 +2520,9 @@ impl App {
         for i in 0..n {
             let (px, fwhm) = peaks[i];
             let hw = fwhm
-                .map(|w| w * 2.0)
+                .map(|w| w * 3.0)
                 .unwrap_or(default_hw)
-                .clamp(default_hw * 0.45, default_hw * 2.2);
+                .clamp(default_hw * 0.50, default_hw * 3.0);
             let mut lo = px - hw;
             let mut hi = px + hw;
             if i > 0 {

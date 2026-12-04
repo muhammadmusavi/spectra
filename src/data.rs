@@ -490,7 +490,7 @@ pub const HNMR_DB: &[NmrBand] = &[
     NmrBand { min: 2.4, max: 2.6, group: "Et₃N N–CH₂", example: "Triethylamine (2.53 CDCl₃)", note: "Paired with CH₃ triplet at 1.03", j_hz: "q, J = 7.1 Hz" },
     NmrBand { min: 2.2, max: 2.4, group: "PCL α-CH₂ / Ar–CH₃ (toluene)", example: "PCL (2.31), Toluene (2.36)", note: "α-Carbonyl methylene", j_hz: "t, J = 7.4 Hz" },
     NmrBand { min: 2.0, max: 2.2, group: "PVAc –OCOCH₃ / allylic CH₂", example: "PVAc (2.04), PBD allylic (2.05)", note: "Acetate singlet", j_hz: "s (singlet)" },
-    NmrBand { min: 1.8, max: 2.0, group: "PMMA –CH₂– / PS –CH– backbone", example: "PMMA (1.81–1.95), PS (1.85)", note: "Broadened by tacticity", j_hz: "br m" },
+    NmrBand { min: 1.70, max: 2.02, group: "PMMA –CH₂– / PS –CH– backbone", example: "PMMA (1.81–1.95), PS (1.85)", note: "Broadened by tacticity", j_hz: "br m" },
     NmrBand { min: 1.6, max: 1.8, group: "PLA –CH₃ / PE –CH₂–", example: "PLA (1.58), PE (1.29)", note: "PLA methyl doublet", j_hz: "d, J = 7.0 Hz (PLA)" },
     NmrBand { min: 1.4, max: 1.6, group: "PBD 1,4-trans CH₂ / aliphatic", example: "PBD trans (1.45), PS CH₂ (1.43)", note: "Methylene backbone", j_hz: "br m" },
     NmrBand { min: 1.2, max: 1.4, group: "PCL/PE –CH₂– backbone", example: "PCL (1.38), PE (1.29)", note: "Long aliphatic methylene envelope", j_hz: "m (multiplet)" },
@@ -506,7 +506,7 @@ pub const HNMR_DB: &[NmrBand] = &[
     NmrBand { min: 7.2, max: 7.4, group: "Benzyl RAFT/ATRP end-group Ar–H", example: "PhCH₂– (7.25–7.35)", note: "Aromatic end-group", j_hz: "m (multiplet)" },
     NmrBand { min: 5.0, max: 5.2, group: "Benzyl end-group –PhCH₂–", example: "Benzyl ester/ether (5.05–5.15)", note: "Benzylic methylene end-group", j_hz: "s (singlet)" },
     NmrBand { min: 1.6, max: 1.75, group: "AIBN / cumyl –C(CH₃)₂CN", example: "AIBN (1.70), cumyl end (1.68)", note: "Radical-initiator fragment", j_hz: "s (singlet)" },
-    NmrBand { min: 1.5, max: 2.0, group: "Thiol –S–H (thiol-ene)", example: "Thiol chain-transfer agent", note: "Weak, exchangeable", j_hz: "t, J = 7–8 Hz (exchangeable)" },
+    NmrBand { min: 1.25, max: 1.65, group: "Thiol –S–H (thiol-ene)", example: "Thiol chain-transfer agent", note: "Weak, exchangeable", j_hz: "t, J = 7–8 Hz (exchangeable)" },
     NmrBand { min: 5.3, max: 5.5, group: "PBD 1,4-trans –CH=CH–", example: "trans-PBD (5.38)", note: "Internal trans alkene", j_hz: "br m" },
     NmrBand { min: 5.5, max: 5.7, group: "PBD 1,2-vinyl =CH₂", example: "1,2-PBD (5.55)", note: "Pendant vinyl methylene", j_hz: "dd, J = 10.9, 17.2 Hz" },
     NmrBand { min: 4.6, max: 4.8, group: "Polyisoprene 3,4-unit =CH₂", example: "3,4-PI (4.68)", note: "Pendant isopropenyl", j_hz: "br s" },
@@ -2213,15 +2213,15 @@ pub fn pmma_hnmr_spectrum() -> Spectrum {
         4000,
         &[
             (7.26, 0.36, 0.012), // Residual CDCl₃
-            (6.10, 0.08, 0.014), // Trace MMA monomer vinyl H
-            (5.56, 0.08, 0.014), // Trace MMA monomer vinyl H
-            (3.60, 1.00, 0.026), // PMMA -OCH₃ (3H)
-            (1.91, 0.30, 0.045), // PMMA backbone -CH₂-
-            (1.81, 0.36, 0.048), // PMMA backbone -CH₂-
-            (1.56, 0.22, 0.018), // H₂O impurity in CDCl₃!
-            (1.21, 0.14, 0.022), // PMMA α-CH₃ mm (isotactic)
-            (1.02, 0.38, 0.025), // PMMA α-CH₃ mr (heterotactic)
-            (0.85, 0.62, 0.025), // PMMA α-CH₃ rr (syndiotactic)
+            (6.10, 0.10, 0.014), // Trace MMA monomer vinyl H (cis)
+            (5.56, 0.10, 0.014), // Trace MMA monomer vinyl H (trans)
+            (3.60, 1.00, 0.026), // PMMA -OCH₃ (3H -> sum h*g = 0.0260)
+            (1.91, 0.19, 0.036), // PMMA backbone -CH₂- (2H -> sum h*g = 0.0160)
+            (1.81, 0.24, 0.038), // PMMA backbone -CH₂-
+            (1.56, 0.22, 0.018), // H₂O impurity in CDCl₃
+            (1.21, 0.13, 0.021), // PMMA α-CH₃ mm (~11%)
+            (1.02, 0.34, 0.023), // PMMA α-CH₃ mr (~32%)
+            (0.85, 0.59, 0.024), // PMMA α-CH₃ rr (~57%, total α-CH₃ h*g = 0.0247)
             (0.07, 0.10, 0.010), // Silicone grease trace
             (0.00, 0.15, 0.009), // TMS reference
         ],

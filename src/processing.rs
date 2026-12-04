@@ -1321,6 +1321,81 @@ pub fn integrate_region(xs: &[f64], ys: &[f64], x_lo: f64, x_hi: f64) -> Option<
     integrate_region_ex(xs, ys, x_lo, x_hi, false)
 }
 
+fn median_sorted(sorted: &[f64]) -> f64 {
+    let n = sorted.len();
+    if n == 0 {
+        return 0.0;
+    }
+    if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+    }
+}
+
+/// Robust global baseline floor for NMR-style spectra.
+///
+/// More than 70% of an NMR trace is flat baseline, so the median is already a
+/// good estimate. Refining it with the MAD inlier mean rejects peaks/valleys
+/// and tracks DC offsets without chasing a sloping FTIR baseline.
+pub fn estimate_global_baseline_floor(ys: &[f64]) -> f64 {
+    let mut finite: Vec<f64> = ys.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.is_empty() {
+        return 0.0;
+    }
+    finite.sort_by(|a, b| a.total_cmp(b));
+    let med = median_sorted(&finite);
+
+    let mut dev: Vec<f64> = finite.iter().map(|y| (y - med).abs()).collect();
+    dev.sort_by(|a, b| a.total_cmp(b));
+    let sigma = 1.4826 * median_sorted(&dev);
+    let tol = 2.5 * sigma.max(1e-9);
+
+    let (mut sum, mut count) = (0.0_f64, 0usize);
+    for &y in &finite {
+        if (y - med).abs() <= tol {
+            sum += y;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        med
+    } else {
+        sum / count as f64
+    }
+}
+
+/// Trapezoidal integration against a flat baseline (`y - y_base`).
+/// Used for NMR, where the global baseline — not an endpoint chord — is the
+/// physically meaningful reference. Negative noise excursions are clipped at
+/// the total-area level so a flat window cannot report a negative integral.
+fn integrate_region_flat_baseline(
+    xs: &[f64],
+    ys: &[f64],
+    x_lo: f64,
+    x_hi: f64,
+    y_base: f64,
+) -> Option<(f64, f64)> {
+    if xs.len() < 2 || x_lo >= x_hi {
+        return None;
+    }
+    let i0 = xs.partition_point(|&v| v < x_lo).min(xs.len() - 1);
+    let i1 = xs.partition_point(|&v| v <= x_hi).saturating_sub(1).max(i0);
+    if i1 <= i0 {
+        return None;
+    }
+
+    let mut area = 0.0;
+    let mut max_h = f64::NEG_INFINITY;
+    for k in i0..i1 {
+        let h0 = ys[k] - y_base;
+        let h1 = ys[k + 1] - y_base;
+        max_h = max_h.max(h0).max(h1);
+        area += 0.5 * (h0 + h1) * (xs[k + 1] - xs[k]);
+    }
+    Some((area.max(0.0), max_h.max(0.0)))
+}
+
 // ============================================================================
 // QUANTITATIVE INTEGRATION REGIONS
 // ============================================================================
@@ -1336,21 +1411,35 @@ pub struct IntegrationRegion {
     pub label: String,
 }
 
-/// Compute local linear-baseline-corrected area and height in linear Absorbance/Intensity space.
+/// Compute baseline-corrected area and height in linear Absorbance/Intensity space.
+///
+/// FTIR/UV-Vis retain the local endpoint-chord baseline (handles sloping
+/// scattering/drift). ¹H/¹³C NMR integrate against the flat global baseline,
+/// as TopSpin/Mnova do; a chord across an NMR window would cut into
+/// overlapping tacticity triads and solvent wings.
 pub fn integrate_spectrum_window(
     xs: &[f64],
     ys: &[f64],
     y_unit: YUnit,
+    kind: SpectrumKind,
     x_lo: f64,
     x_hi: f64,
 ) -> Option<(f64, f64)> {
     let lo = x_lo.min(x_hi);
     let hi = x_lo.max(x_hi);
-    if y_unit == YUnit::Transmittance {
-        let abs: Vec<f64> = ys.iter().copied().map(transmittance_to_absorbance).collect();
-        integrate_region(xs, &abs, lo, hi)
+    let abs_buf: Vec<f64>;
+    let vals: &[f64] = if y_unit == YUnit::Transmittance {
+        abs_buf = ys.iter().copied().map(transmittance_to_absorbance).collect();
+        &abs_buf
     } else {
-        integrate_region(xs, ys, lo, hi)
+        ys
+    };
+    match kind {
+        SpectrumKind::Hnmr | SpectrumKind::Cnmr => {
+            let y_base = estimate_global_baseline_floor(vals);
+            integrate_region_flat_baseline(xs, vals, lo, hi, y_base)
+        }
+        SpectrumKind::Ftir | SpectrumKind::UvVis => integrate_region(xs, vals, lo, hi),
     }
 }
 

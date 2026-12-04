@@ -1496,8 +1496,8 @@ mod tests {
     }
 
     #[test]
-    fn test_version_is_0_9() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.9.0");
+    fn test_version_is_0_9_1() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.9.1");
     }
 
     #[test]
@@ -2968,6 +2968,7 @@ mod tests {
             &spec.x,
             &spec.y,
             spec.raw_y_unit,
+            spec.kind,
             3.35,
             3.85,
         )
@@ -2976,6 +2977,7 @@ mod tests {
             &spec.x,
             &spec.y,
             spec.raw_y_unit,
+            spec.kind,
             0.65,
             1.35,
         )
@@ -3392,6 +3394,110 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_pmma_hnmr_peaks_labels_and_tacticity_triads_preserved() {
+        let mut app = App::new(vec![], Some(SpectrumKind::Hnmr));
+        app.load_demo(DemoPreset::PmmaHnmr);
+
+        // Snapshot the detected peaks so the mutable integration call below is free
+        // of outstanding borrows.
+        let peaks: Vec<(f64, String)> = app
+            .auto_peaks
+            .iter()
+            .map(|p| (p.x, p.label.clone()))
+            .collect();
+        let find_near = |x: f64, tol: f64| -> Option<(f64, &str)> {
+            peaks
+                .iter()
+                .find(|(px, _)| (px - x).abs() <= tol)
+                .map(|(px, lbl)| (*px, lbl.as_str()))
+        };
+
+        // 1) The 1.81 ppm backbone methylene must never be mistaken for a thiol.
+        let (bx, blabel) = find_near(1.81, 0.06)
+            .unwrap_or_else(|| panic!("expected a detected peak near 1.81 ppm, got {:?}", peaks));
+        assert!(
+            !blabel.contains("Thiol"),
+            "1.81 ppm ({bx:.3}) mislabeled as thiol: {blabel}"
+        );
+        assert!(
+            blabel.contains("CH₂") || blabel.to_lowercase().contains("backbone"),
+            "1.81 ppm ({bx:.3}) should label as PMMA -CH2-/backbone, got {blabel}"
+        );
+
+        // 2) The 1.21 ppm mm triad must survive the diethyl-ether tie-break.
+        let (mx, mlabel) = find_near(1.21, 0.04).unwrap_or_else(|| {
+            panic!("expected the 1.21 ppm isotactic triad, got {:?}", peaks)
+        });
+        assert!(
+            !mlabel.contains("Diethyl Ether"),
+            "1.21 ppm ({mx:.3}) hijacked by diethyl ether: {mlabel}"
+        );
+        assert!(
+            mlabel.contains("α-CH₃") || mlabel.contains("mm"),
+            "1.21 ppm ({mx:.3}) should remain the mm triad, got {mlabel}"
+        );
+
+        // 3) Both trace MMA vinyl protons must clear the default 8% threshold.
+        assert!(
+            find_near(6.10, 0.05).is_some(),
+            "MMA vinyl cis proton at 6.10 ppm not detected at 8% threshold: {:?}",
+            peaks
+        );
+        assert!(
+            find_near(5.56, 0.05).is_some(),
+            "MMA vinyl trans proton at 5.56 ppm not detected at 8% threshold: {:?}",
+            peaks
+        );
+
+        // 4) Auto-integration must recover the theoretical 3H / 2H stoichiometry.
+        let n = app.auto_integrate_detected_peaks();
+        assert!(
+            n >= 5,
+            "expected >= 5 auto-integrated regions on PMMA 1H NMR, got {n}"
+        );
+
+        // Anchor the reference to the 3.60 ppm methoxy singlet (3H = 3.00).
+        if let Some((idx, _)) = app.integration_regions.iter().enumerate().find(|(_, r)| {
+            let c = 0.5 * (r.x_lo + r.x_hi);
+            (c - 3.60).abs() < 0.10
+        }) {
+            app.integration_ref_idx = idx;
+            app.integration_ref_val = 3.0;
+        }
+
+        let rel_sum = |lo: f64, hi: f64| -> f64 {
+            app.integration_regions
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    let c = 0.5 * (r.x_lo + r.x_hi);
+                    (lo..=hi).contains(&c)
+                })
+                .filter_map(|(i, _)| app.integration_relative(i))
+                .sum()
+        };
+
+        let och3 = rel_sum(3.50, 3.70);
+        assert!(
+            (och3 - 3.0).abs() < 0.05,
+            "3.60 ppm OCH3 reference should be 3.00, got {och3:.3}"
+        );
+
+        let alpha = rel_sum(0.70, 1.40);
+        assert!(
+            (2.4..=3.5).contains(&alpha),
+            "α-CH3 triads (0.85/1.02/1.21) should sum to ~3H, got {alpha:.3}"
+        );
+
+        let ch2 = rel_sum(1.55, 2.15);
+        assert!(
+            (1.6..=2.4).contains(&ch2),
+            "backbone -CH2- envelope (1.81/1.91) should sum to ~2H, got {ch2:.3}"
+        );
+    }
+
 
     #[test]
     fn test_deconv_prunes_ghost_peak_and_no_cf_on_mma() {

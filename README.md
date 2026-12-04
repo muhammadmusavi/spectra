@@ -1,4 +1,4 @@
-# SPECTRA v0.9.0
+# SPECTRA v0.9.1
 
 **Cross-Platform Native Desktop & Terminal Workbench for FTIR, ¹H NMR, ¹³C NMR & UV-Vis Spectroscopy and Polymer Chemistry**
 

@@ -983,6 +983,12 @@ impl SpectraGuiApp {
                         .auto_shrink([false, false])
                         .show(&mut cols[1], |ui| {
                             let kind = self.app.current_kind();
+                            let freq_mhz = self
+                                .app
+                                .traces
+                                .get(self.app.active_trace)
+                                .map(crate::processing::spectrum_nmr_freq_mhz)
+                                .unwrap_or(400.0);
                             let mut unpin_idx: Option<usize> = None;
                             let mut jump_x: Option<f64> = None;
 
@@ -1005,7 +1011,15 @@ impl SpectraGuiApp {
                                 let selected = i == self.app.selected_peak;
                                 let fwhm_str = p
                                     .fwhm
-                                    .map(|w| format!(" · FWHM {:.1}", w))
+                                    .map(|w| match kind {
+                                        SpectrumKind::Hnmr => {
+                                            format!(" · FWHM {:.3} ({:.1} Hz)", w, w * freq_mhz)
+                                        }
+                                        SpectrumKind::Cnmr => format!(" · FWHM {:.2}", w),
+                                        SpectrumKind::Ftir | SpectrumKind::UvVis => {
+                                            format!(" · FWHM {:.0}", w)
+                                        }
+                                    })
                                     .unwrap_or_default();
                                 let txt = format!(
                                     "{} · prom {:.0}%{}  {}",
@@ -1189,6 +1203,12 @@ impl SpectraGuiApp {
                 (y_min_global, y_max_global)
             };
 
+            // Track placed integral labels so close resonances never overlap.
+            let mut placed_int: Vec<(f64, f64)> = Vec::new();
+            let int_bounds = plot_ui.plot_bounds();
+            let vis_x_span = (int_bounds.max()[0] - int_bounds.min()[0]).abs().max(1e-9);
+            let y_span = (y_max_global - y_min_global).max(1e-9);
+
             for (reg_idx, reg) in self.app.integration_regions.iter().enumerate() {
                 let x0 = plot_x(reg.x_lo);
                 let x1 = plot_x(reg.x_hi);
@@ -1210,11 +1230,29 @@ impl SpectraGuiApp {
                     } else {
                         format!("{:.2}", rel)
                     };
-                    let y_span = (y_max_global - y_min_global).max(1e-9);
-                    let label_y = y_max_global - 0.05 * y_span;
+                    let cx = plot_x(0.5 * (reg.x_lo + reg.x_hi));
+                    // Stagger into up to three vertical tiers when labels collide.
+                    let mut label_y = y_max_global - 0.045 * y_span;
+                    for tier in 0..3 {
+                        let candidate = if y_unit == YUnit::Transmittance {
+                            100.0 - (0.045 + 0.075 * tier as f64)
+                                * (100.0 - y_min_global).max(1e-6)
+                        } else {
+                            y_max_global - (0.045 + 0.075 * tier as f64) * y_span
+                        };
+                        label_y = candidate;
+                        let collides = placed_int.iter().any(|&(ox, oy)| {
+                            (cx - ox).abs() < vis_x_span * 0.055
+                                && (candidate - oy).abs() < y_span * 0.055
+                        });
+                        if !collides {
+                            break;
+                        }
+                    }
+                    placed_int.push((cx, label_y));
                     plot_ui.text(
                         Text::new(
-                            PlotPoint::new(plot_x(0.5 * (reg.x_lo + reg.x_hi)), label_y),
+                            PlotPoint::new(cx, label_y),
                             RichText::new(label).font(FontId::proportional(12.0)).strong(),
                         )
                         .color(Color32::from_rgb(120, 220, 190))

@@ -809,8 +809,8 @@ fn draw_trace_and_peaks_strip(frame: &mut Frame, app: &mut App, area: Rect) {
     for (i, pk) in app.auto_peaks.iter().enumerate().skip(start).take(avail) {
         let sel = i == app.selected_peak;
         let meta = match pk.fwhm {
-            Some(w) if kind == SpectrumKind::Hnmr => format!("  (prom {:.0}% · FWHM {:.2})", pk.prominence * 100.0, w),
-            Some(w) if kind == SpectrumKind::Cnmr => format!("  (prom {:.0}% · FWHM {:.1})", pk.prominence * 100.0, w),
+            Some(w) if kind == SpectrumKind::Hnmr => format!("  (prom {:.0}% · FWHM {:.3})", pk.prominence * 100.0, w),
+            Some(w) if kind == SpectrumKind::Cnmr => format!("  (prom {:.0}% · FWHM {:.2})", pk.prominence * 100.0, w),
             Some(w) => format!("  (prom {:.0}% · FWHM {:.0})", pk.prominence * 100.0, w),
             None => format!("  (prom {:.0}% · SNR {:.0})", pk.prominence * 100.0, pk.snr.min(999.0)),
         };
