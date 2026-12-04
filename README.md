@@ -1,8 +1,29 @@
-# SPECTRA v0.8.1
+# SPECTRA v0.9.0
 
-**Offline Terminal Workbench for FTIR, ¹H NMR, ¹³C NMR & UV-Vis Spectroscopy and Polymer Chemistry**
+**Offline Terminal & Native Desktop Workbench for FTIR, ¹H NMR, ¹³C NMR & UV-Vis Spectroscopy and Polymer Chemistry**
 
-Built in **Rust** (`ratatui` + `crossterm`) with optional **Python** (`matplotlib` / `scipy` / `numpy`) tools for publication figures, printed-spectrum digitization, and open-library fetching.
+Built in **Rust** (`ratatui` + `crossterm` for the TUI, `eframe`/`egui` for the desktop app) with optional **Python** (`matplotlib` / `scipy` / `numpy`) tools for publication figures, printed-spectrum digitization, and open-library fetching.
+
+---
+
+## What's New in v0.9.0 (Cross-Platform Desktop GUI — `spectra-gui`)
+
+SPECTRA now ships **two native binaries** from one Rust codebase:
+
+| Binary | Interface | Best for |
+|--------|-----------|----------|
+| `spectra` | Terminal TUI (`ratatui`) | SSH, headless servers, keyboard-only workflows |
+| `spectra-gui` | Native desktop app (`eframe`/`egui`) | Windows, macOS and Linux desktops |
+
+- **Native Windows / macOS / Linux desktop app** — the new `spectra-gui` binary opens a resizable, GPU-accelerated window with the full spectrum canvas, trace manager, peak table and Inspector.
+- **All 8 interactive Studio windows** — Peak Deconvolution, Library Match & NNLS Mixture, Quantitative Integration, Spectral Math, ATR/Optics Physics, X-Axis Calibration, Save & Publication Export, and the Reference Library Manager. Heavy fits and library searches run on background threads so the plot stays responsive.
+- **Solvents & Polymer Lab desktop tabs** — the full Fulmer/Gottlieb solvent/impurity table with live search and tolerance filtering, plus all five polymer calculators (FTIR conversion, end-group Mₙ/DPₙ, tacticity, PVDF/PU phase indices, and UV-Vis Tauc/Beer–Lambert) with one-click **Copy Result**.
+- **Dark & Light themes** with a dimmed scientific grid and a toggleable grid.
+- **Drag & Drop** — drop any CSV, TSV, JCAMP-DX, SPC, SPA, OPUS or spectrum image onto the window.
+- **Persian + English keyboard shortcuts** — all TUI shortcuts (tabs `1–6`, `a/b/m/w/t/A/C/s/p/n/N/x/r/0/h/l/c`, Studio keys `P/M/I/o/O/X/W/D/?`) work on both layouts.
+- **Automated GitHub Releases** — tag `v*` and CI builds, tests and publishes ready-to-run archives for Linux x86_64, Windows x86_64 and macOS Apple Silicon.
+
+Prebuilt binaries for every supported platform are attached to each GitHub Release; building from source is also one command.
 
 ---
 
@@ -183,14 +204,26 @@ Built in **Rust** (`ratatui` + `crossterm`) with optional **Python** (`matplotli
 ```bash
 git clone https://github.com/thesaintlinusstd-max/spectra.git
 cd spectra
+
+# 1) Terminal TUI (default, dependency-lean)
 cargo build --release
+
+# 2) Native desktop GUI (optional `gui` feature)
+cargo build --release --features gui --bin spectra-gui
+
 mkdir -p ~/.local/bin
 ln -sf "$PWD/target/release/spectra" ~/.local/bin/spectra
+ln -sf "$PWD/target/release/spectra-gui" ~/.local/bin/spectra-gui
 ```
-*(After the first build, `cargo build --release --offline` and `cargo test --release --offline` work completely offline.)*
+*(After the first build, `cargo build --release --offline` and `cargo test --release --offline` work completely offline. On Debian/Ubuntu the GUI build needs `libgtk-3-dev`, `libxkbcommon-dev`, `libxcb-*-dev` and `libgl1-mesa-dev`.)*
 
 ### Quick Usage
 ```bash
+# Launch the native desktop GUI (Windows / macOS / Linux)
+spectra-gui
+# or without installing:
+cargo run --release --features gui --bin spectra-gui
+
 # Launch interactive TUI (opens built-in reference workspace immediately)
 spectra
 

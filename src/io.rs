@@ -1544,7 +1544,7 @@ fn state_base() -> PathBuf {
 
 /// Read a remembered folder from an explicit state base (testable without
 /// touching the real user profile).
-pub(crate) fn read_last_dir_from(base: &Path) -> Option<PathBuf> {
+pub fn read_last_dir_from(base: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(base.join("last_dir")).ok()?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1558,7 +1558,7 @@ pub(crate) fn read_last_dir_from(base: &Path) -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn write_last_dir_to(base: &Path, dir: &Path) -> std::io::Result<()> {
+pub fn write_last_dir_to(base: &Path, dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(base)?;
     fs::write(base.join("last_dir"), format!("{}\n", dir.display()))
 }

@@ -156,7 +156,7 @@ fn filter_rank(name: &str, tokens: &[&str]) -> Option<u8> {
 
 /// Apply the live search to a directory listing: directories stay grouped
 /// first, then prefix matches, word-start matches, and plain substrings.
-pub(crate) fn filter_file_entries(entries: &[FileEntry], filter: &str) -> Vec<FileEntry> {
+pub fn filter_file_entries(entries: &[FileEntry], filter: &str) -> Vec<FileEntry> {
     let query = filter.trim().to_lowercase();
     if query.is_empty() {
         return entries.to_vec();
@@ -977,7 +977,7 @@ impl App {
         }
     }
 
-    fn clear_integrations(&mut self) {
+    pub fn clear_integrations(&mut self) {
         self.integration_regions.clear();
         self.integration_ref_idx = 0;
         self.integration_ref_val = 1.0;
@@ -2305,7 +2305,7 @@ impl App {
     }
 
     /// Overlay every component of a multi-component NNLS mixture onto the workspace.
-    fn overlay_mixture_match(&mut self, m: &crate::mixture::MixtureMatch) {
+    pub fn overlay_mixture_match(&mut self, m: &crate::mixture::MixtureMatch) {
         let mut parts: Vec<String> = Vec::new();
         for c in &m.components {
             parts.push(format!("{:.0}% {}", c.weight_pct, c.short));
@@ -2342,7 +2342,7 @@ impl App {
         Some(area / ref_area * self.integration_ref_val)
     }
 
-    fn add_integration_region(&mut self, x_lo: f64, x_hi: f64) -> Option<usize> {
+    pub fn add_integration_region(&mut self, x_lo: f64, x_hi: f64) -> Option<usize> {
         let pt = self.processed.get(self.active_trace).cloned()?;
         let lo = x_lo.min(x_hi);
         let hi = x_lo.max(x_hi);
@@ -2378,7 +2378,7 @@ impl App {
 
     /// Push the current relative integrals into Polymer Lab. Returns a status
     /// message when the active technique has a matching calculator.
-    fn push_integrations_to_polymer_lab(&mut self) -> Option<String> {
+    pub fn push_integrations_to_polymer_lab(&mut self) -> Option<String> {
         let kind = self.current_kind();
         let len = self.integration_regions.len();
         if len < 2 {
@@ -2435,7 +2435,7 @@ impl App {
         }
     }
 
-    fn integration_table_text(&self) -> String {
+    pub fn integration_table_text(&self) -> String {
         let kind = self.current_kind();
         let total_area: f64 = self.integration_regions.iter().map(|r| r.area.max(0.0)).sum();
         let mut out = format!(
@@ -2533,7 +2533,7 @@ impl App {
         self.integration_regions.len()
     }
 
-    fn apply_calibration_target(&mut self, observed: f64, target: f64) -> String {
+    pub fn apply_calibration_target(&mut self, observed: f64, target: f64) -> String {
         let delta = target - observed;
         let kind = self.current_kind();
         if !delta.is_finite() || delta.abs() < 1e-12 {
@@ -2696,7 +2696,7 @@ impl App {
         beer_lambert_conc(a, eps, path)
     }
 
-    fn execute_export(&mut self) {
+    pub fn execute_export(&mut self) {
         let state = match &self.modal {
             Modal::Export(s) => s.clone(),
             _ => return,

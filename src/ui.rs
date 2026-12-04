@@ -24,7 +24,7 @@ use crate::theme::*;
 
 /// Adaptive scientific Y formatter: never truncates small Area-normalized or
 /// 2nd-derivative values to a meaningless `0.00`.
-pub(crate) fn format_y_val(v: f64) -> String {
+pub fn format_y_val(v: f64) -> String {
     if !v.is_finite() {
         return "—".to_string();
     }
@@ -3697,6 +3697,21 @@ fn draw_optics_modal(frame: &mut Frame, app: &App, st: &OpticsModalState, area: 
         Paragraph::new(lines).block(modal_block("Optics & Baseline Parameters [O]", ACCENT_AQUA)),
         rect,
     );
+}
+
+/// Plain-text copy of the full beginner & lab guide for the desktop GUI.
+#[allow(dead_code)]
+pub fn help_guide_text() -> String {
+    help_guide_lines()
+        .into_iter()
+        .map(|line| {
+            line.spans
+                .into_iter()
+                .map(|span| span.content.into_owned())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn help_guide_lines() -> Vec<TextLine<'static>> {
