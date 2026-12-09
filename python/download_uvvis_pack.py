@@ -21,7 +21,46 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import numpy as np
+import bisect
+
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - pure-Python fallback
+    np = None  # type: ignore[assignment]
+
+
+def _py_linspace(start: float, stop: float, num: int) -> list[float]:
+    if num <= 0:
+        return []
+    if num == 1:
+        return [float(start)]
+    step = (stop - start) / (num - 1)
+    return [start + i * step for i in range(num - 1)] + [float(stop)]
+
+
+def _py_interp(grid: list[float], xs: list[float], ys: list[float]) -> list[float]:
+    if not xs or not ys:
+        return [0.0 for _ in grid]
+    n = len(xs)
+    if n == 1:
+        return [float(ys[0]) for _ in grid]
+    out: list[float] = []
+    for g in grid:
+        if g <= xs[0]:
+            out.append(float(ys[0]))
+        elif g >= xs[-1]:
+            out.append(float(ys[-1]))
+        else:
+            idx = bisect.bisect_right(xs, g)
+            i0 = max(0, idx - 1)
+            i1 = min(n - 1, idx)
+            x0, x1 = xs[i0], xs[i1]
+            if x1 == x0:
+                out.append(float(ys[i0]))
+            else:
+                t = (g - x0) / (x1 - x0)
+                out.append(float(ys[i0]) + t * (float(ys[i1]) - float(ys[i0])))
+    return out
 
 UA = "SPECTRA-Chemistry-Toolkit/0.5 (academic-noncommercial)"
 
@@ -53,22 +92,37 @@ def slugify(text: str) -> str:
     return slug or "spectrum"
 
 
-def resample_spectrum(x: np.ndarray, y: np.ndarray, max_points: int = 800) -> tuple[np.ndarray, np.ndarray]:
+def resample_spectrum(x, y, max_points: int = 800):
     """Resample spectrum to at most max_points using linear interpolation."""
     if len(x) <= max_points:
         return x, y
-    x_new = np.linspace(x[0], x[-1], max_points)
-    y_new = np.interp(x_new, x, y)
+    if np is not None:
+        x_new = np.linspace(x[0], x[-1], max_points)
+        y_new = np.interp(x_new, x, y)
+        return x_new, y_new
+    x_list = list(x)
+    y_list = list(y)
+    x_new = _py_linspace(float(x_list[0]), float(x_list[-1]), max_points)
+    y_new = _py_interp(x_new, x_list, y_list)
     return x_new, y_new
 
 
-def normalize_absorbance(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def normalize_absorbance(x, y):
     """Normalize absorbance to 0..1.0 range."""
-    y_min = float(np.nanmin(y))
-    y_max = float(np.nanmax(y))
+    if np is not None:
+        y_min = float(np.nanmin(y))
+        y_max = float(np.nanmax(y))
+        if y_max <= y_min:
+            return np.zeros_like(y)
+        return (y - y_min) / (y_max - y_min)
+    finite = [float(v) for v in y if math.isfinite(v)]
+    if not finite:
+        return [0.0 for _ in y]
+    y_min, y_max = min(finite), max(finite)
     if y_max <= y_min:
-        return np.zeros_like(y)
-    return (y - y_min) / (y_max - y_min)
+        return [0.0 for _ in y]
+    span = y_max - y_min
+    return [(float(v) - y_min) / span if math.isfinite(v) else 0.0 for v in y]
 
 
 def write_uvvis_csv(dest: Path, x: np.ndarray, y: np.ndarray, source: str, lambda_max: float | None = None, eps_max: float | None = None) -> None:
@@ -423,24 +477,27 @@ def parse_jcamp_dx(text: str) -> tuple[np.ndarray, np.ndarray] | None:
     if len(xs) < 10:
         return None
 
-    xs_arr = np.array(xs, dtype=np.float64)
-    ys_arr = np.array(ys, dtype=np.float64)
+    if np is not None:
+        xs_arr = np.array(xs, dtype=np.float64)
+        ys_arr = np.array(ys, dtype=np.float64)
 
-    # Sort by wavelength
-    order = np.argsort(xs_arr)
-    xs_arr = xs_arr[order]
-    ys_arr = ys_arr[order]
+        # Sort by wavelength
+        order = np.argsort(xs_arr)
+        xs_arr = xs_arr[order]
+        ys_arr = ys_arr[order]
 
-    # Convert LOG EPSILON to linear absorbance and normalize to 0..1
-    if y_is_log_epsilon:
-        # LOG EPSILON is log10(epsilon), convert to linear then normalize
-        # epsilon = 10^log_epsilon
-        # For relative absorbance, we can use epsilon directly and normalize
-        ys_linear = 10.0 ** ys_arr
-    else:
-        ys_linear = ys_arr
+        # Convert LOG EPSILON to linear absorbance and normalize to 0..1
+        if y_is_log_epsilon:
+            ys_linear = 10.0 ** ys_arr
+        else:
+            ys_linear = ys_arr
 
-    return xs_arr, ys_linear
+        return xs_arr, ys_linear
+
+    paired = sorted(zip(xs, ys), key=lambda p: p[0])
+    xs_list = [p[0] for p in paired]
+    ys_list = [10.0 ** p[1] if y_is_log_epsilon else p[1] for p in paired]
+    return xs_list, ys_list
 
 
 def download_nist_uvvis(out_dir: Path, force: bool = False) -> int:

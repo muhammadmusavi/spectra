@@ -20,7 +20,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - optional when imported by library_manager
+    np = None  # type: ignore[assignment]
 
 UA = "SPECTRA-Chemistry-Toolkit/0.3 (academic-noncommercial)"
 

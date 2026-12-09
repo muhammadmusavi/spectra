@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Unified, streaming reference-library downloader for SPECTRA (stdlib + numpy)."""
+"""Unified, streaming reference-library downloader for SPECTRA (pure Python stdlib)."""
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import importlib.util
 import io
@@ -17,9 +18,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Callable
-
-import numpy as np
+from typing import Callable, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 UA = "SPECTRA-Chemistry-Toolkit/0.8 (open-scientific-library-manager)"
@@ -130,9 +129,42 @@ def _cache_download(url: str, path: Path, cb: Callable[[float, str], None], min_
     return stream_download(url, path, cb, timeout=timeout)
 
 
-def _numeric_pairs(text: str, minimum: int = 2) -> tuple[np.ndarray, np.ndarray] | None:
-    xs: list[float] = []
-    ys: list[float] = []
+def _linspace(start: float, stop: float, num: int) -> list[float]:
+    if num <= 0:
+        return []
+    if num == 1:
+        return [float(start)]
+    step = (stop - start) / (num - 1)
+    return [start + i * step for i in range(num - 1)] + [float(stop)]
+
+
+def _interp(grid: Sequence[float], xs: Sequence[float], ys: Sequence[float]) -> list[float]:
+    if not xs or not ys:
+        return [0.0 for _ in grid]
+    n = len(xs)
+    if n == 1:
+        return [float(ys[0]) for _ in grid]
+    out: list[float] = []
+    for g in grid:
+        if g <= xs[0]:
+            out.append(float(ys[0]))
+        elif g >= xs[-1]:
+            out.append(float(ys[-1]))
+        else:
+            idx = bisect.bisect_right(xs, g)
+            i0 = max(0, idx - 1)
+            i1 = min(n - 1, idx)
+            x0, x1 = xs[i0], xs[i1]
+            if x1 == x0:
+                out.append(float(ys[i0]))
+            else:
+                t = (g - x0) / (x1 - x0)
+                out.append(float(ys[i0]) + t * (float(ys[i1]) - float(ys[i0])))
+    return out
+
+
+def _numeric_pairs(text: str, minimum: int = 2) -> tuple[list[float], list[float]] | None:
+    pairs: list[tuple[float, float]] = []
     for line in text.splitlines():
         line = line.strip().lstrip("\ufeff")
         if not line or line.startswith(("#", "//", "$$", "##")):
@@ -144,33 +176,27 @@ def _numeric_pairs(text: str, minimum: int = 2) -> tuple[np.ndarray, np.ndarray]
             x, y = float(fields[0].strip('"')), float(fields[1].strip('"'))
         except (ValueError, OverflowError):
             continue
-        if math.isfinite(x) and math.isfinite(y):
-            xs.append(x)
-            ys.append(y)
-    if len(xs) < minimum:
+        if math.isfinite(x) and math.isfinite(y) and 380.0 <= x <= 4050.0:
+            pairs.append((x, y))
+    if len(pairs) < minimum:
         return None
-    x_arr = np.asarray(xs, dtype=np.float64)
-    y_arr = np.asarray(ys, dtype=np.float64)
-    order = np.argsort(x_arr)
-    x_arr, y_arr = x_arr[order], y_arr[order]
-    keep = (x_arr >= 380.0) & (x_arr <= 4050.0)
-    x_arr, y_arr = x_arr[keep], y_arr[keep]
-    if len(x_arr) < minimum:
-        return None
+    pairs.sort(key=lambda p: p[0])
+    x_arr = [p[0] for p in pairs]
+    y_arr = [p[1] for p in pairs]
     if len(x_arr) > 900:
-        grid = np.linspace(float(x_arr[0]), float(x_arr[-1]), 900)
-        y_arr = np.interp(grid, x_arr, y_arr)
+        grid = _linspace(x_arr[0], x_arr[-1], 900)
+        y_arr = _interp(grid, x_arr, y_arr)
         x_arr = grid
     return x_arr, y_arr
 
 
-def _write_ftir_csv(dest: Path, x: np.ndarray, y: np.ndarray, source: str) -> None:
+def _write_ftir_csv(dest: Path, x: Sequence[float], y: Sequence[float], source: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    ymax, ymin = float(np.max(y)), float(np.min(y))
+    ymax, ymin = max(y), min(y)
     y_label = "Transmittance (%T)" if 10.0 < ymax <= 115.0 and ymin >= -5.0 else "Absorbance"
     with dest.open("w", encoding="utf-8", newline="") as fh:
         fh.write(f"# Source: {source}\nWavenumber (cm-1),{y_label}\n")
-        for xx, yy in zip(x[::-1], y[::-1]):
+        for xx, yy in zip(reversed(x), reversed(y)):
             fh.write(f"{xx:.2f},{yy:.6f}\n")
 
 
@@ -306,7 +332,7 @@ def _download_flopp(root: Path, idx: int, total: int) -> int:
     attachment = str(chosen.get("name", ""))
     cache_path = cache if attachment.lower().endswith(".zip") else cache.with_suffix(".xlsx")
     _cache_download(chosen["download_url"], cache_path, lambda p, d: _progress(idx, total, "flopp_ftir", p, d), min_bytes=1_000, timeout=300)
-    records: dict[tuple[str, str], tuple[int, str, bytes, tuple[np.ndarray, np.ndarray] | None]] = {}
+    records: dict[tuple[str, str], tuple[int, str, bytes, tuple[list[float], list[float]] | None]] = {}
     allowed = {".csv", ".txt", ".dpt", ".asc", ".spa", ".jdx", ".dx"}
     if attachment.lower().endswith(".xlsx"):
         for name, parsed in _xlsx_spectra(cache_path.read_bytes()):
@@ -427,7 +453,7 @@ def _download_uvvis(root: Path, idx: int, total: int) -> int:
                         continue
                 if len(pairs) >= 30:
                     pairs.sort()
-                    x, y = np.asarray([p[0] for p in pairs]), np.asarray([p[1] for p in pairs])
+                    x, y = [p[0] for p in pairs], [p[1] for p in pairs]
                     yn = uvhelpers.normalize_absorbance(x, y)
                     x, yn = uvhelpers.resample_spectrum(x, yn, 800)
                     uvhelpers.write_uvvis_csv(dest, x, yn, f"OMLC PhotochemCAD ({names.get(name.split('-', 1)[0], name)})")
@@ -442,13 +468,15 @@ def _download_uvvis(root: Path, idx: int, total: int) -> int:
                         break
                     parsed = uvhelpers.parse_jcamp_dx(text)
                     if parsed is not None:
-                        x, y = parsed
-                        keep = (x >= 190) & (x <= 1000) & np.isfinite(y)
-                        x, y = x[keep], y[keep]
-                        if len(x) >= 30 and x[-1] >= 230 and x[-1] - x[0] >= 40:
-                            score = (x[-1] >= 260, float(x[-1] - x[0]), len(x))
-                            if best is None or score > best[0]:
-                                best = (score, ix, x, y)
+                        px, py = parsed
+                        filtered = [(float(xv), float(yv)) for xv, yv in zip(px, py) if 190 <= xv <= 1000 and math.isfinite(yv)]
+                        if len(filtered) >= 30:
+                            x = [p[0] for p in filtered]
+                            y = [p[1] for p in filtered]
+                            if x[-1] >= 230 and x[-1] - x[0] >= 40:
+                                score = (x[-1] >= 260, float(x[-1] - x[0]), len(x))
+                                if best is None or score > best[0]:
+                                    best = (score, ix, x, y)
                     time.sleep(0.15)
                 if best:
                     _, ix, x, y = best
@@ -503,7 +531,7 @@ def _download_rruff(root: Path, idx: int, total: int) -> int:
 
 def _download_toffolo(root: Path, idx: int, total: int) -> int:
     cache, _ = _download_zip_record("14170891", root, "zenodo_14170891.zip", idx, total, "toffolo_ir")
-    records: dict[tuple[str, str], tuple[int, str, bytes, tuple[np.ndarray, np.ndarray] | None]] = {}
+    records: dict[tuple[str, str], tuple[int, str, bytes, tuple[list[float], list[float]] | None]] = {}
     with zipfile.ZipFile(cache) as archive:
         members = [m for m in archive.namelist() if not m.endswith("/")]
         for i, member in enumerate(members, 1):
@@ -839,6 +867,7 @@ def main() -> int:
         except Exception as exc:
             message = str(exc).replace("|", "/").replace("\n", " ")
             failures.append((pack_id, message))
+            _progress(idx, len(requested), pack_id, 100.0, f"Failed: {message}")
             _emit(f"ERROR|{pack_id}|{message}")
     if failures:
         _emit(f"DONE|{total_added}|Completed with {len(failures)} error(s); added {total_added} spectra")

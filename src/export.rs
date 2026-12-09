@@ -240,6 +240,24 @@ impl ExportPayload {
     }
 }
 
+fn find_in_path(exe_name: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let with_exe = dir.join(format!("{}.exe", exe_name));
+            if with_exe.is_file() {
+                return Some(with_exe);
+            }
+        }
+    }
+    None
+}
+
 pub fn find_python_script(script_name: &str) -> Result<(PathBuf, PathBuf)> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let rel = PathBuf::from("python").join(script_name);
@@ -266,11 +284,37 @@ pub fn find_python_script(script_name: &str) -> Result<(PathBuf, PathBuf)> {
     let venv_py = script
         .parent()
         .and_then(|p| p.parent())
-        .map(|root| root.join(".venv/bin/python"));
+        .and_then(|root| {
+            [
+                root.join(".venv/Scripts/python.exe"),
+                root.join(".venv/bin/python"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+        });
 
     let python = match venv_py {
-        Some(p) if p.is_file() => p,
-        _ => PathBuf::from("python3"),
+        Some(p) => p,
+        None => {
+            #[cfg(windows)]
+            let sys_candidates = ["python", "py", "python3"];
+            #[cfg(not(windows))]
+            let sys_candidates = ["python3", "python"];
+
+            sys_candidates
+                .iter()
+                .find_map(|name| find_in_path(name))
+                .unwrap_or_else(|| {
+                    #[cfg(windows)]
+                    {
+                        PathBuf::from("python")
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        PathBuf::from("python3")
+                    }
+                })
+        }
     };
 
     Ok((python, script))

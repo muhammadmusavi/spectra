@@ -27,7 +27,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - optional when imported by library_manager
+    np = None  # type: ignore[assignment]
 
 UA = "SPECTRA-Chemistry-Toolkit/0.3 (academic-noncommercial)"
 
@@ -207,12 +210,16 @@ def download_nist_pack(out_dir: Path) -> None:
     print(f"NIST summary: {ok} downloaded, {skip} already cached, {fail} unavailable.")
 
 
-def _write_reference_csv(dest: Path, xs: np.ndarray, ys: np.ndarray, source: str) -> None:
-    order = np.argsort(xs)[::-1]  # Descending, as FTIR instruments export
+def _write_reference_csv(dest: Path, xs, ys, source: str) -> None:
+    if np is not None:
+        order = np.argsort(xs)[::-1]  # Descending, as FTIR instruments export
+        pairs = zip(xs[order], ys[order])
+    else:
+        pairs = sorted(zip(xs, ys), key=lambda p: p[0], reverse=True)
     with open(dest, "w", encoding="utf-8") as fh:
         fh.write(f"# Source: {source}\n")
         fh.write("Wavenumber (cm-1),Transmittance (%T)\n")
-        for x, y in zip(xs[order], ys[order]):
+        for x, y in pairs:
             fh.write(f"{x:.2f},{y:.4f}\n")
 
 
@@ -673,15 +680,27 @@ def _best_spectrum(
 
 def _lorentzian_trace(
     signals: list[tuple[float, int]], nucleus: str
-) -> tuple[np.ndarray, np.ndarray]:
+):
     lo, hi, npts, gamma = NMR_WINDOWS[nucleus]
-    xs = np.linspace(lo, hi, npts)
-    ys = np.zeros_like(xs)
+    if np is not None:
+        xs = np.linspace(lo, hi, npts)
+        ys = np.zeros_like(xs)
+        for shift, weight in signals:
+            ys += weight * (gamma * gamma) / ((xs - shift) ** 2 + gamma * gamma)
+        peak = float(ys.max()) if ys.size else 0.0
+        if peak > 0.0:
+            ys = ys / peak * 100.0
+        return xs, ys
+    step = (hi - lo) / (npts - 1) if npts > 1 else 0.0
+    xs = [lo + i * step for i in range(npts - 1)] + [float(hi)]
+    ys = [0.0] * len(xs)
+    g2 = gamma * gamma
     for shift, weight in signals:
-        ys += weight * (gamma * gamma) / ((xs - shift) ** 2 + gamma * gamma)
-    peak = float(ys.max()) if ys.size else 0.0
+        for i, x in enumerate(xs):
+            ys[i] += weight * g2 / ((x - shift) ** 2 + g2)
+    peak = max(ys) if ys else 0.0
     if peak > 0.0:
-        ys = ys / peak * 100.0
+        ys = [y / peak * 100.0 for y in ys]
     return xs, ys
 
 

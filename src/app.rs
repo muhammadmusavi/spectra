@@ -1261,6 +1261,7 @@ impl App {
                     Err(mpsc::TryRecvError::Disconnected) => {
                         self.download_rx = None;
                         self.download_progress = None;
+                        self.status_msg = "Library download failed: worker terminated unexpectedly".into();
                         break;
                     }
                 },

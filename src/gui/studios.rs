@@ -1356,6 +1356,7 @@ fn show_libraries(gui: &mut SpectraGuiApp, ctx: &egui::Context) {
     let downloading_now = gui.app.download_rx.is_some();
     if gui.studio.lib_download_active && !downloading_now {
         gui.studio.lib_statuses = detect_installed_packs();
+        gui.studio.lib_feedback = Some(gui.app.status_msg.clone());
     }
     gui.studio.lib_download_active = downloading_now;
 
@@ -1433,7 +1434,13 @@ fn show_libraries(gui: &mut SpectraGuiApp, ctx: &egui::Context) {
             }
 
             if let Some(fb) = &gui.studio.lib_feedback {
-                ui.label(RichText::new(fb).small().color(gui.accent_color()));
+                let is_err = fb.contains("failed") || fb.contains("Error") || fb.contains("error");
+                let color = if is_err {
+                    Color32::from_rgb(240, 100, 100)
+                } else {
+                    gui.accent_color()
+                };
+                ui.label(RichText::new(fb).small().color(color));
             }
             ui.separator();
 
