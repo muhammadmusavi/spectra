@@ -117,6 +117,17 @@ impl OpticsMode {
         }
     }
 
+    pub fn status_label(self) -> &'static str {
+        match self {
+            Self::Off => "Raw Transmission",
+            Self::AtrDiamond => "ATR (Diamond)",
+            Self::AtrZnSe => "ATR (ZnSe)",
+            Self::AtrGe => "ATR (Ge)",
+            Self::AtrSi => "ATR (Si)",
+            Self::KubelkaMunk => "Kubelka-Munk F(R)",
+        }
+    }
+
     pub fn atr_n1(self) -> Option<f64> {
         match self {
             Self::AtrDiamond => Some(2.400),
@@ -1600,7 +1611,37 @@ pub fn auto_ftir_conversion(
     ref_center: f64,
     ref_half: f64,
 ) -> Option<ConversionResult> {
-    let abs_cfg = ProcessConfig::ftir_absorbance();
+    auto_ftir_conversion_with_cfg(
+        monomer,
+        polymer,
+        rxn_center,
+        rxn_half,
+        ref_center,
+        ref_half,
+        ProcessConfig::ftir_absorbance(),
+    )
+}
+
+pub fn auto_ftir_conversion_with_cfg(
+    monomer: &Spectrum,
+    polymer: &Spectrum,
+    rxn_center: f64,
+    rxn_half: f64,
+    ref_center: f64,
+    ref_half: f64,
+    base_cfg: ProcessConfig,
+) -> Option<ConversionResult> {
+    let abs_cfg = ProcessConfig {
+        y_pref: YAxisPreference::Swapped,
+        optics: base_cfg.optics,
+        atr_n_sample_milli: base_cfg.atr_n_sample_milli,
+        atr_angle_deci_deg: base_cfg.atr_angle_deci_deg,
+        baseline: BaselineMode::Off,
+        smooth: SmoothLevel::Off,
+        deriv: DerivOrder::Raw,
+        norm: NormMode::Off,
+        ..ProcessConfig::default()
+    };
     let (mx, my, _) = process_trace(monomer, abs_cfg);
     let (px, py, _) = process_trace(polymer, abs_cfg);
 

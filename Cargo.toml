@@ -1,6 +1,6 @@
 [package]
 name = "spectra"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 description = "SPECTRA — FTIR, NMR & UV-Vis Spectroscopy Workbench & Polymer Chemistry Toolkit"
 

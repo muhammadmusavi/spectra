@@ -1459,6 +1459,14 @@ fn draw_polymer_lab_tab(frame: &mut Frame, app: &App, area: Rect) {
                     "  (Beer-Lambert %T → Absorbance applied automatically)",
                     Style::default().fg(ACCENT_AQUA),
                 )));
+                right.push(TextLine::from(Span::styled(
+                    format!("  Optics: {}", app.process_cfg.optics.status_label()),
+                    Style::default().fg(if app.process_cfg.optics == crate::processing::OpticsMode::Off {
+                        TEXT_MUTED
+                    } else {
+                        ACCENT_AQUA
+                    }),
+                )));
             } else {
                 right.push(TextLine::from(Span::styled(
                     "  Need ≥ 2 FTIR traces loaded (or press [m] for Manual mode).",
@@ -1607,10 +1615,18 @@ fn draw_polymer_lab_tab(frame: &mut Frame, app: &App, area: Rect) {
                 TextLine::from(""),
                 field_line(0, "A_840 (β-phase, ±15 cm⁻¹):", &pl.a840),
                 field_line(1, "A_763 (α-phase, ±15 cm⁻¹):", &pl.a763),
-                field_line(2, "A_1703 (bonded C=O, ±15):", &pl.a1703),
-                field_line(3, "A_1732 (free C=O, ±15):", &pl.a1732),
+                field_line(2, "A_1703 (bonded C=O, ±10 cm⁻¹):", &pl.a1703),
+                field_line(3, "A_1732 (free C=O, ±10 cm⁻¹):", &pl.a1732),
                 field_line(4, "k_ε (ε_bond/ε_free):", &pl.pu_eps_ratio),
                 TextLine::from(""),
+                TextLine::from(Span::styled(
+                    format!(" Optics: {}", app.process_cfg.optics.status_label()),
+                    Style::default().fg(if app.process_cfg.optics == crate::processing::OpticsMode::Off {
+                        TEXT_MUTED
+                    } else {
+                        ACCENT_AQUA
+                    }),
+                )),
                 TextLine::from(Span::styled(
                     " Gregorio: F(β) = A_840 / (1.26·A_763 + A_840)",
                     Style::default().fg(TEXT_MUTED),

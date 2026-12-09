@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional existing git tag to release (e.g. v0.9.1)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -12,9 +17,9 @@ permissions:
 jobs:
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -22,20 +27,35 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libssl-dev \
+            libgl1-mesa-dev \
+            pkg-config
+
+      - name: Run TUI/core tests
         run: cargo test --locked
 
-  release:
-    name: Build & Release (${{ matrix.target }})
+      - name: Run GUI feature tests
+        run: cargo test --locked --features gui
+
+  build:
+    name: Build (${{ matrix.target }})
     needs: test
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
             bin_ext: ""
@@ -43,13 +63,17 @@ jobs:
             target: x86_64-pc-windows-msvc
             archive: zip
             bin_ext: ".exe"
-          - os: macos-latest
+          - os: macos-14
             target: aarch64-apple-darwin
+            archive: tar.gz
+            bin_ext: ""
+          - os: macos-14
+            target: x86_64-apple-darwin
             archive: tar.gz
             bin_ext: ""
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -62,7 +86,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Install Linux desktop dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -85,7 +109,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-manual}"
+          TAG="${{ inputs.tag || github.ref_name }}"
           PKG="spectra-${TAG}-${{ matrix.target }}"
           mkdir -p "$PKG"
           cp "target/${{ matrix.target }}/release/spectra${{ matrix.bin_ext }}" "$PKG/"
@@ -103,7 +127,7 @@ jobs:
           ls -lh "spectra-${TAG}-"*
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: spectra-${{ matrix.target }}
           path: |
@@ -111,10 +135,22 @@ jobs:
             spectra-*.zip
           if-no-files-found: error
 
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
             spectra-*.tar.gz
             spectra-*.zip

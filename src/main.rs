@@ -1496,8 +1496,8 @@ mod tests {
     }
 
     #[test]
-    fn test_version_is_0_9_1() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.9.1");
+    fn test_version_is_0_9_2() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.9.2");
     }
 
     #[test]
@@ -3947,6 +3947,174 @@ mod tests {
             hnmr.contains("Functional Groups"),
             "missing functional groups: {}",
             hnmr
+        );
+    }
+
+    #[test]
+    fn test_auto_ftir_conversion_with_cfg_honors_atr_optics() {
+        use spectra::processing::auto_ftir_conversion_with_cfg;
+
+        let mono = mma_monomer_spectrum();
+        let poly = pmma_polymer_spectrum();
+
+        let off_cfg = ProcessConfig {
+            optics: OpticsMode::Off,
+            ..ProcessConfig::ftir_absorbance()
+        };
+        let atr_cfg = ProcessConfig {
+            optics: OpticsMode::AtrDiamond,
+            ..ProcessConfig::ftir_absorbance()
+        };
+
+        let res_off = auto_ftir_conversion_with_cfg(&mono, &poly, 1638.0, 25.0, 1725.0, 35.0, off_cfg)
+            .expect("conversion with OpticsMode::Off");
+        let res_atr = auto_ftir_conversion_with_cfg(&mono, &poly, 1638.0, 25.0, 1725.0, 35.0, atr_cfg)
+            .expect("conversion with OpticsMode::AtrDiamond");
+
+        // ATR correction scales absorbance by wavenumber (d_p ~ 1/nu), so ratio_0 and ratio_t
+        // between 1638 cm^-1 and 1725 cm^-1 must differ from raw transmission.
+        assert!(
+            (res_off.ratio_0_area - res_atr.ratio_0_area).abs() > 1e-3,
+            "expected ATR optics to shift R0 area ratio: off={}, atr={}",
+            res_off.ratio_0_area,
+            res_atr.ratio_0_area
+        );
+        assert!(
+            (res_off.ratio_0_height - res_atr.ratio_0_height).abs() > 1e-3,
+            "expected ATR optics to shift R0 height ratio: off={}, atr={}",
+            res_off.ratio_0_height,
+            res_atr.ratio_0_height
+        );
+
+        // App::compute_live_conversion must also honor app.process_cfg.optics and cache properly
+        let mut app = App::new(vec![], Some(SpectrumKind::Ftir));
+        app.traces = vec![mono, poly];
+        app.process_cfg.optics = OpticsMode::Off;
+        let app_off = app.compute_live_conversion().unwrap();
+        assert!((app_off.ratio_0_area - res_off.ratio_0_area).abs() < 1e-12);
+
+        app.process_cfg.optics = OpticsMode::AtrDiamond;
+        let app_atr = app.compute_live_conversion().unwrap();
+        assert!((app_atr.ratio_0_area - res_atr.ratio_0_area).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_pull_local_peak_rejects_free_carbonyl_shoulder_in_pu_hbi() {
+        // Synthetic FTIR spectrum with ONLY a broad free C=O band at 1732 cm^-1 (sigma = 11 cm^-1)
+        // and NO bonded C=O band at 1703 cm^-1.
+        // At 1713 cm^-1 (window boundary of 1703 +/- 10), the 1732 shoulder is ~0.224,
+        // whereas at 1703 cm^-1 (window center), it is ~0.031.
+        let xs: Vec<f64> = (400..=4000).step_by(2).map(|v| v as f64).collect();
+        let ys: Vec<f64> = xs
+            .iter()
+            .map(|&x| {
+                let d = (x - 1732.0) / 11.0;
+                1.0 * (-0.5 * d * d).exp()
+            })
+            .collect();
+
+        let spec = Spectrum {
+            name: "Free-CO-Only".into(),
+            source_path: None,
+            kind: SpectrumKind::Ftir,
+            raw_y_unit: YUnit::Absorbance,
+            x: xs,
+            y: ys,
+            visible: true,
+            color_idx: 0,
+            metadata: vec![],
+        };
+
+        let mut app = App::new(vec![], Some(SpectrumKind::Ftir));
+        app.traces = vec![spec];
+        app.active_trace = 0;
+        app.process_cfg.optics = OpticsMode::Off;
+
+        let a1732 = app
+            .pull_local_peak_or_center_absorbance(1732.0, 10.0)
+            .expect("1732 peak");
+        let a1703 = app
+            .pull_local_peak_or_center_absorbance(1703.0, 10.0)
+            .expect("1703 center fallback");
+
+        // 1732 peak must be found near 1.0 (after AsLS baseline, close to 1.0).
+        assert!(a1732 > 0.85, "expected 1732 peak > 0.85, got {}", a1732);
+        // 1703 window has NO local maximum, so it must NOT grab the 1713 boundary shoulder (~0.22)!
+        assert!(
+            a1703 < 0.08,
+            "expected 1703 fallback to reject 1713 shoulder (< 0.08), got {}",
+            a1703
+        );
+
+        let hbi = app.compute_pu_hbi().expect("PU HBI");
+        assert!(
+            hbi.hbi < 0.10,
+            "expected low HBI without bonded C=O peak, got {}",
+            hbi.hbi
+        );
+    }
+
+    #[test]
+    fn test_polymer_phase_indices_remain_exact_and_honor_optics() {
+        use spectra::processing::pu_hydrogen_bond_index_with_ratio;
+
+        // Exactness checks for pvdf_beta_fraction & pu_hydrogen_bond_index_with_ratio
+        let f_beta = pvdf_beta_fraction(1.26, 1.0).unwrap();
+        assert!((f_beta - 50.0).abs() < 1e-9);
+        let hbi = pu_hydrogen_bond_index_with_ratio(0.80, 1.00, 1.0).unwrap();
+        assert!((hbi.hbi - 0.80).abs() < 1e-9);
+        assert!((hbi.bonded_pct - (0.80 / 1.80) * 100.0).abs() < 1e-9);
+
+        // Synthetic spectrum with peaks at 763, 840, 1703, and 1732 cm^-1
+        let xs: Vec<f64> = (600..=1900).step_by(2).map(|v| v as f64).collect();
+        let ys: Vec<f64> = xs
+            .iter()
+            .map(|&x| {
+                let g = |c: f64, a: f64| {
+                    let d = (x - c) / 6.0;
+                    a * (-0.5 * d * d).exp()
+                };
+                g(763.0, 0.50) + g(840.0, 0.63) + g(1703.0, 0.45) + g(1732.0, 0.90)
+            })
+            .collect();
+
+        let spec = Spectrum {
+            name: "PVDF-PU-Test".into(),
+            source_path: None,
+            kind: SpectrumKind::Ftir,
+            raw_y_unit: YUnit::Absorbance,
+            x: xs,
+            y: ys,
+            visible: true,
+            color_idx: 0,
+            metadata: vec![],
+        };
+
+        let mut app = App::new(vec![], Some(SpectrumKind::Ftir));
+        app.traces = vec![spec];
+        app.active_trace = 0;
+
+        app.process_cfg.optics = OpticsMode::Off;
+        let (_, _, f_off) = app.compute_pvdf_beta().unwrap();
+        let h_off = app.compute_pu_hbi().unwrap();
+
+        app.process_cfg.optics = OpticsMode::AtrDiamond;
+        let (_, _, f_atr) = app.compute_pvdf_beta().unwrap();
+        let h_atr = app.compute_pu_hbi().unwrap();
+
+        // Since ATR scales by wavenumber, A_840 / A_763 and A_1703 / A_1732 shift slightly
+        // when OpticsMode::AtrDiamond is enabled.
+        assert!(
+            (f_off - f_atr).abs() > 0.1,
+            "expected ATR optics to affect PVDF F(beta): off={}, atr={}",
+            f_off,
+            f_atr
+        );
+        assert!(
+            (h_off.hbi - h_atr.hbi).abs() > 1e-3,
+            "expected ATR optics to affect PU HBI: off={}, atr={}",
+            h_off.hbi,
+            h_atr.hbi
         );
     }
 }

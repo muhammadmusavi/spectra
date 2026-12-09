@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -29,7 +30,7 @@ use crate::io::{
 };
 use crate::processing::{
     absorbance_to_transmittance, apply_x_calibration, atr_critical_angle_deg,
-    auto_ftir_conversion, average_spectra, beer_lambert_conc, compute_spectral_math,
+    auto_ftir_conversion_with_cfg, average_spectra, beer_lambert_conc, compute_spectral_math,
     compute_tauc_band_gap_with_optics, detect_peaks, ftir_conversion_percent,
     integrate_spectrum_window, interpolate_y, nmr_mn_dpn, optimal_subtraction_factor,
     process_trace, pu_hydrogen_bond_index_with_ratio, pvdf_beta_fraction, tacticity_stats,
@@ -504,6 +505,75 @@ impl SolventsTabState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TraceFingerprint {
+    x_ptr: usize,
+    y_ptr: usize,
+    len: usize,
+    x_first: u64,
+    x_last: u64,
+    y_first: u64,
+    y_last: u64,
+    kind: SpectrumKind,
+    raw_y_unit: YUnit,
+}
+
+impl TraceFingerprint {
+    fn of(spec: &Spectrum) -> Self {
+        Self {
+            x_ptr: spec.x.as_ptr() as usize,
+            y_ptr: spec.y.as_ptr() as usize,
+            len: spec.x.len().min(spec.y.len()),
+            x_first: spec.x.first().copied().map_or(0, f64::to_bits),
+            x_last: spec.x.last().copied().map_or(0, f64::to_bits),
+            y_first: spec.y.first().copied().map_or(0, f64::to_bits),
+            y_last: spec.y.last().copied().map_or(0, f64::to_bits),
+            kind: spec.kind,
+            raw_y_unit: spec.raw_y_unit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FtirAbsCacheKey {
+    active_trace: usize,
+    traces_len: usize,
+    trace: TraceFingerprint,
+    optics: OpticsMode,
+    atr_n_sample_milli: u16,
+    atr_angle_deci_deg: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConversionCacheKey {
+    traces_len: usize,
+    trace0: TraceFingerprint,
+    trace1: TraceFingerprint,
+    optics: OpticsMode,
+    atr_n_sample_milli: u16,
+    atr_angle_deci_deg: u16,
+    rxn_center: String,
+    rxn_half: String,
+    ref_center: String,
+    ref_half: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TaucCacheKey {
+    active_trace: usize,
+    traces_len: usize,
+    trace: TraceFingerprint,
+    optics: OpticsMode,
+    tauc_direct: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PolymerLabCache {
+    ftir_abs: Option<(FtirAbsCacheKey, Vec<f64>, Vec<f64>)>,
+    conversion: Option<(ConversionCacheKey, Option<ConversionResult>)>,
+    tauc: Option<(TaucCacheKey, Option<TaucResult>)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PolymerLabState {
     pub sub_tab: PolymerSubTab,
@@ -546,6 +616,7 @@ pub struct PolymerLabState {
     pub uv_abs: String,
     pub uv_eps: String,
     pub uv_path_cm: String,
+    pub cache: RefCell<PolymerLabCache>,
 }
 
 impl Default for PolymerLabState {
@@ -584,6 +655,7 @@ impl Default for PolymerLabState {
             uv_abs: "0.50".into(),
             uv_eps: "50000".into(),
             uv_path_cm: "1.0".into(),
+            cache: RefCell::new(PolymerLabCache::default()),
         }
     }
 }
@@ -2582,11 +2654,43 @@ impl App {
         {
             return None;
         }
-        let rxn_c: f64 = self.polymer_lab.rxn_center.parse().ok()?;
-        let rxn_h: f64 = self.polymer_lab.rxn_half.parse().ok()?;
-        let ref_c: f64 = self.polymer_lab.ref_center.parse().ok()?;
-        let ref_h: f64 = self.polymer_lab.ref_half.parse().ok()?;
-        auto_ftir_conversion(&self.traces[0], &self.traces[1], rxn_c, rxn_h, ref_c, ref_h)
+        let key = ConversionCacheKey {
+            traces_len: self.traces.len(),
+            trace0: TraceFingerprint::of(&self.traces[0]),
+            trace1: TraceFingerprint::of(&self.traces[1]),
+            optics: self.process_cfg.optics,
+            atr_n_sample_milli: self.process_cfg.atr_n_sample_milli,
+            atr_angle_deci_deg: self.process_cfg.atr_angle_deci_deg,
+            rxn_center: self.polymer_lab.rxn_center.clone(),
+            rxn_half: self.polymer_lab.rxn_half.clone(),
+            ref_center: self.polymer_lab.ref_center.clone(),
+            ref_half: self.polymer_lab.ref_half.clone(),
+        };
+        {
+            let cache = self.polymer_lab.cache.borrow();
+            if let Some((cached_key, res)) = &cache.conversion {
+                if cached_key == &key {
+                    return *res;
+                }
+            }
+        }
+        let res = (|| {
+            let rxn_c: f64 = self.polymer_lab.rxn_center.parse().ok()?;
+            let rxn_h: f64 = self.polymer_lab.rxn_half.parse().ok()?;
+            let ref_c: f64 = self.polymer_lab.ref_center.parse().ok()?;
+            let ref_h: f64 = self.polymer_lab.ref_half.parse().ok()?;
+            auto_ftir_conversion_with_cfg(
+                &self.traces[0],
+                &self.traces[1],
+                rxn_c,
+                rxn_h,
+                ref_c,
+                ref_h,
+                self.process_cfg,
+            )
+        })();
+        self.polymer_lab.cache.borrow_mut().conversion = Some((key, res));
+        res
     }
 
     pub fn compute_manual_conversion(&self) -> Option<f64> {
@@ -2617,26 +2721,70 @@ impl App {
         )
     }
 
-    /// Baseline-corrected maximum absorbance within `center ± half` on the active trace.
-    fn pull_peak_absorbance(&self, center: f64, half: f64) -> Option<f64> {
-        let spec = self.traces.get(self.active_trace)?;
+    fn ensure_active_ftir_absorbance(&self) -> bool {
+        let Some(spec) = self.traces.get(self.active_trace) else {
+            return false;
+        };
         if spec.kind != SpectrumKind::Ftir {
-            return None;
+            return false;
+        }
+        let key = FtirAbsCacheKey {
+            active_trace: self.active_trace,
+            traces_len: self.traces.len(),
+            trace: TraceFingerprint::of(spec),
+            optics: self.process_cfg.optics,
+            atr_n_sample_milli: self.process_cfg.atr_n_sample_milli,
+            atr_angle_deci_deg: self.process_cfg.atr_angle_deci_deg,
+        };
+        let mut cache = self.polymer_lab.cache.borrow_mut();
+        if let Some((cached_key, _, _)) = &cache.ftir_abs {
+            if cached_key == &key {
+                return true;
+            }
         }
         let cfg = ProcessConfig {
             y_pref: YAxisPreference::Swapped,
             baseline: BaselineMode::Asls,
             smooth: SmoothLevel::Off,
+            optics: self.process_cfg.optics,
+            atr_n_sample_milli: self.process_cfg.atr_n_sample_milli,
+            atr_angle_deci_deg: self.process_cfg.atr_angle_deci_deg,
             ..ProcessConfig::default()
         };
         let (x, y, _) = process_trace(spec, cfg);
+        cache.ftir_abs = Some((key, x, y));
+        true
+    }
+
+    /// Baseline-corrected local peak absorbance within `center ± half` on the active trace.
+    /// Searches for an interior local maximum (`y[i] >= y[i-1] && y[i] >= y[i+1]`) so boundary
+    /// shoulders from adjacent bands are rejected; falls back to `interpolate_y` at `center`.
+    pub fn pull_local_peak_or_center_absorbance(&self, center: f64, half: f64) -> Option<f64> {
+        if !self.ensure_active_ftir_absorbance() {
+            return None;
+        }
+        let cache = self.polymer_lab.cache.borrow();
+        let (_, x, y) = cache.ftir_abs.as_ref()?;
         let i0 = x.partition_point(|&v| v < center - half);
         let i1 = x.partition_point(|&v| v <= center + half);
         if i1 <= i0 {
             return None;
         }
-        let peak = y[i0..i1].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        peak.is_finite().then_some(peak.max(0.0))
+        let mut best_local: Option<f64> = None;
+        for i in (i0 + 1)..i1.saturating_sub(1) {
+            if y[i] >= y[i - 1] && y[i] >= y[i + 1] {
+                best_local = Some(match best_local {
+                    Some(prev) => prev.max(y[i]),
+                    None => y[i],
+                });
+            }
+        }
+        if let Some(peak) = best_local {
+            return peak.is_finite().then_some(peak.max(0.0));
+        }
+        interpolate_y(x, y, center)
+            .filter(|v| v.is_finite())
+            .map(|v| v.max(0.0))
     }
 
     /// Returns (A_840, A_763, F(β) %) using manual inputs or the active trace.
@@ -2648,8 +2796,8 @@ impl App {
             )
         } else {
             (
-                self.pull_peak_absorbance(840.0, 15.0)?,
-                self.pull_peak_absorbance(763.0, 15.0)?,
+                self.pull_local_peak_or_center_absorbance(840.0, 15.0)?,
+                self.pull_local_peak_or_center_absorbance(763.0, 15.0)?,
             )
         };
         let f_beta = pvdf_beta_fraction(a840, a763)?;
@@ -2665,8 +2813,8 @@ impl App {
             )
         } else {
             (
-                self.pull_peak_absorbance(1703.0, 15.0)?,
-                self.pull_peak_absorbance(1732.0, 15.0)?,
+                self.pull_local_peak_or_center_absorbance(1703.0, 10.0)?,
+                self.pull_local_peak_or_center_absorbance(1732.0, 10.0)?,
             )
         };
         let eps_ratio = if self.polymer_lab.pu_eps_ratio.trim().is_empty() {
@@ -2683,12 +2831,29 @@ impl App {
         if spec.kind != SpectrumKind::UvVis {
             return None;
         }
+        let key = TaucCacheKey {
+            active_trace: self.active_trace,
+            traces_len: self.traces.len(),
+            trace: TraceFingerprint::of(spec),
+            optics: self.process_cfg.optics,
+            tauc_direct: self.polymer_lab.tauc_direct,
+        };
+        {
+            let cache = self.polymer_lab.cache.borrow();
+            if let Some((cached_key, res)) = &cache.tauc {
+                if cached_key == &key {
+                    return *res;
+                }
+            }
+        }
         let mode = if self.polymer_lab.tauc_direct {
             TaucMode::Direct
         } else {
             TaucMode::Indirect
         };
-        compute_tauc_band_gap_with_optics(spec, mode, self.process_cfg.optics)
+        let res = compute_tauc_band_gap_with_optics(spec, mode, self.process_cfg.optics);
+        self.polymer_lab.cache.borrow_mut().tauc = Some((key, res));
+        res
     }
 
     /// Absorbance for Beer-Lambert: manual input, else the processed value at

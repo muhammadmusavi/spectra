@@ -286,6 +286,11 @@ fn render_conversion(gui: &mut SpectraGuiApp, l: &mut Ui, r: &mut Ui) {
             gui,
             "Load monomer as Trace 1 and polymer as Trace 2 (MMA + PMMA demo works).",
         );
+        note(
+            l,
+            gui,
+            &format!("Optics: {}", gui.app.process_cfg.optics.status_label()),
+        );
     }
 
     let manual = gui.app.polymer_lab.manual_mode;
@@ -498,9 +503,16 @@ fn render_phase_index(gui: &mut SpectraGuiApp, l: &mut Ui, r: &mut Ui) {
 
     field(l, "A_840 (β-phase, ±15 cm⁻¹):", &mut gui.app.polymer_lab.a840);
     field(l, "A_763 (α-phase, ±15 cm⁻¹):", &mut gui.app.polymer_lab.a763);
-    field(l, "A_1703 (bonded C=O, ±15):", &mut gui.app.polymer_lab.a1703);
-    field(l, "A_1732 (free C=O, ±15):", &mut gui.app.polymer_lab.a1732);
+    field(l, "A_1703 (bonded C=O, ±10 cm⁻¹):", &mut gui.app.polymer_lab.a1703);
+    field(l, "A_1732 (free C=O, ±10 cm⁻¹):", &mut gui.app.polymer_lab.a1732);
     field(l, "k_ε (ε_bond / ε_free):", &mut gui.app.polymer_lab.pu_eps_ratio);
+    if !gui.app.polymer_lab.phase_manual {
+        note(
+            l,
+            gui,
+            &format!("Optics: {}", gui.app.process_cfg.optics.status_label()),
+        );
+    }
 
     let pvdf = gui.app.compute_pvdf_beta();
     let hbi = gui.app.compute_pu_hbi();
