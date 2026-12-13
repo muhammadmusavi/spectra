@@ -1535,8 +1535,8 @@ mod tests {
     }
 
     #[test]
-    fn test_version_is_0_10_1() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.10.1");
+    fn test_version_is_0_10_2() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.10.2");
     }
 
     #[test]

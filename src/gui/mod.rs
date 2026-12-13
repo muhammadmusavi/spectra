@@ -414,6 +414,11 @@ impl SpectraGuiApp {
                         self.dark_mode = !self.dark_mode;
                         self.apply_theme(ctx);
                     }
+                    ui.label(
+                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .color(self.muted_color()),
+                    );
                 });
             });
 
@@ -423,8 +428,13 @@ impl SpectraGuiApp {
             ui.horizontal_wrapped(|ui| {
                 let kind = self.app.current_kind();
                 let mut changed = false;
+                // Any of these controls can rescale the trace envelope, so they
+                // must also re-fit the viewport (see the `scale_changed` guard below).
+                let mut scale_changed = false;
 
-                let y_toggle_enabled = matches!(kind, SpectrumKind::Ftir | SpectrumKind::UvVis);
+                let km_active = self.app.process_cfg.optics == OpticsMode::KubelkaMunk;
+                let y_toggle_enabled =
+                    matches!(kind, SpectrumKind::Ftir | SpectrumKind::UvVis) && !km_active;
                 let y_label = match (kind, self.app.process_cfg.y_pref) {
                     (SpectrumKind::Ftir, YAxisPreference::Native) => self.glyph("%T ↔ Abs (%T)", "%T <-> Abs (%T)"),
                     (SpectrumKind::Ftir, YAxisPreference::Swapped) => self.glyph("%T ↔ Abs (Abs)", "%T <-> Abs (Abs)"),
@@ -432,15 +442,22 @@ impl SpectraGuiApp {
                     (SpectrumKind::UvVis, YAxisPreference::Swapped) => self.glyph("%T ↔ Abs (%T)", "%T <-> Abs (%T)"),
                     _ => "Intensity",
                 };
-                ui.add_enabled_ui(y_toggle_enabled, |ui| {
-                    if ui.button(y_label).clicked() {
-                        self.app.process_cfg.y_pref = match self.app.process_cfg.y_pref {
-                            YAxisPreference::Native => YAxisPreference::Swapped,
-                            YAxisPreference::Swapped => YAxisPreference::Native,
-                        };
-                        changed = true;
-                    }
-                });
+                let y_resp = ui.add_enabled(y_toggle_enabled, egui::Button::new(y_label));
+                let y_resp = if km_active {
+                    y_resp.on_disabled_hover_text(
+                        "Kubelka–Munk F(R) outputs reflectance-transformed units (switch Optics to OFF to toggle %T/Abs)",
+                    )
+                } else {
+                    y_resp.on_hover_text("Toggle transmittance / absorbance display")
+                };
+                if y_resp.clicked() {
+                    self.app.process_cfg.y_pref = match self.app.process_cfg.y_pref {
+                        YAxisPreference::Native => YAxisPreference::Swapped,
+                        YAxisPreference::Swapped => YAxisPreference::Native,
+                    };
+                    changed = true;
+                    scale_changed = true;
+                }
 
                 ui.label("Base:");
                 let mut base = self.app.process_cfg.baseline;
@@ -461,26 +478,35 @@ impl SpectraGuiApp {
                         }
                     });
 
-                ui.label("Optics:");
-                let mut optics = self.app.process_cfg.optics;
-                ComboBox::from_id_salt("cb_optics")
-                    .selected_text(optics.label())
-                    .width(88.0)
-                    .show_ui(ui, |ui| {
-                        for m in [
-                            OpticsMode::Off,
-                            OpticsMode::AtrDiamond,
-                            OpticsMode::AtrZnSe,
-                            OpticsMode::AtrGe,
-                            OpticsMode::AtrSi,
-                            OpticsMode::KubelkaMunk,
-                        ] {
-                            if ui.selectable_value(&mut optics, m, m.label()).clicked() {
-                                self.app.process_cfg.optics = optics;
-                                changed = true;
+                let optics_enabled = !matches!(kind, SpectrumKind::Hnmr | SpectrumKind::Cnmr);
+                let optics_resp = ui.add_enabled_ui(optics_enabled, |ui| {
+                    ui.label("Optics:");
+                    let mut optics = self.app.process_cfg.optics;
+                    ComboBox::from_id_salt("cb_optics")
+                        .selected_text(optics.label())
+                        .width(88.0)
+                        .show_ui(ui, |ui| {
+                            for m in [
+                                OpticsMode::Off,
+                                OpticsMode::AtrDiamond,
+                                OpticsMode::AtrZnSe,
+                                OpticsMode::AtrGe,
+                                OpticsMode::AtrSi,
+                                OpticsMode::KubelkaMunk,
+                            ] {
+                                if ui.selectable_value(&mut optics, m, m.label()).clicked() {
+                                    self.app.process_cfg.optics = optics;
+                                    changed = true;
+                                    scale_changed = true;
+                                }
                             }
-                        }
-                    });
+                        });
+                });
+                if !optics_enabled {
+                    optics_resp.response.on_disabled_hover_text(
+                        "Optical ATR / Kubelka–Munk transforms do not apply to NMR spectra",
+                    );
+                }
 
                 ui.label("Smooth:");
                 let mut smooth = self.app.process_cfg.smooth;
@@ -516,6 +542,7 @@ impl SpectraGuiApp {
                             if ui.selectable_value(&mut norm, m, m.label()).clicked() {
                                 self.app.process_cfg.norm = norm;
                                 changed = true;
+                                scale_changed = true;
                             }
                         }
                     });
@@ -530,6 +557,7 @@ impl SpectraGuiApp {
                             if ui.selectable_value(&mut deriv, m, m.label()).clicked() {
                                 self.app.process_cfg.deriv = deriv;
                                 changed = true;
+                                scale_changed = true;
                             }
                         }
                     });
@@ -543,7 +571,9 @@ impl SpectraGuiApp {
                     changed = true;
                 }
 
-                ui.checkbox(&mut self.app.stacked, "Stack");
+                if ui.checkbox(&mut self.app.stacked, "Stack").changed() {
+                    scale_changed = true;
+                }
                 ui.checkbox(&mut self.app.show_peaks, "Peaks");
                 ui.checkbox(&mut self.show_grid, "Grid");
 
@@ -584,6 +614,10 @@ impl SpectraGuiApp {
                 if changed {
                     self.app.recompute_processing();
                 }
+                if scale_changed {
+                    // Re-fit the viewport next frame so traces never jump off-screen.
+                    self.reset_zoom_pending = true;
+                }
             });
 
             ui.separator();
@@ -607,8 +641,18 @@ impl SpectraGuiApp {
                 if ui.button("Math").on_hover_text("Interactive Spectral Math (o)").clicked() {
                     self.studio.show_math = true;
                 }
-                if ui.button("ATR Config").on_hover_text("ATR / Optics & baseline parameters (O)").clicked() {
+                let nmr_tab = matches!(self.app.current_kind(), SpectrumKind::Hnmr | SpectrumKind::Cnmr);
+                let atr_resp = ui.add_enabled_ui(!nmr_tab, |ui| {
+                    ui.button("ATR Config")
+                        .on_hover_text("ATR / Optics & baseline parameters (O)")
+                });
+                if atr_resp.inner.clicked() {
                     self.studio.show_optics = true;
+                }
+                if nmr_tab {
+                    atr_resp.response.on_disabled_hover_text(
+                        "ATR / Kubelka–Munk optics do not apply to NMR spectra",
+                    );
                 }
                 if ui.button("Calibrate X").on_hover_text("X-Axis Calibration (X)").clicked() {
                     self.studio.calib_target = format!("{:.4}", self.app.cursor_x);
@@ -982,6 +1026,7 @@ impl SpectraGuiApp {
                         .min_scrolled_height(list_h)
                         .auto_shrink([false, false])
                         .show(&mut cols[1], |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             let kind = self.app.current_kind();
                             let freq_mhz = self
                                 .app
@@ -994,7 +1039,8 @@ impl SpectraGuiApp {
 
                             for (i, p) in self.app.pinned_peaks.iter().enumerate() {
                                 ui.horizontal(|ui| {
-                                    let txt = format!("{} {}  {}", self.glyph("★", "*"), format_x_val(p.x, kind), p.label);
+                                    let lbl = p.label.replace("[solvent/imp]", "[solv]");
+                                    let txt = format!("{} {}  {}", self.glyph("★", "*"), format_x_val(p.x, kind), lbl);
                                     if ui.selectable_label(false, RichText::new(txt).color(self.amber_color())).clicked() {
                                         jump_x = Some(p.x);
                                     }
@@ -1021,12 +1067,13 @@ impl SpectraGuiApp {
                                         }
                                     })
                                     .unwrap_or_default();
+                                let lbl = p.label.replace("[solvent/imp]", "[solv]");
                                 let txt = format!(
                                     "{} · prom {:.0}%{}  {}",
                                     format_x_val(p.x, kind),
                                     p.prominence * 100.0,
                                     fwhm_str,
-                                    p.label
+                                    lbl
                                 );
                                 if ui.selectable_label(selected, txt).clicked() {
                                     self.app.selected_peak = i;
@@ -1063,10 +1110,28 @@ impl SpectraGuiApp {
             .map(|pt| pt.y_unit)
             .unwrap_or(YUnit::Absorbance);
 
+        let y_axis_lbl = if self.app.process_cfg.optics == OpticsMode::KubelkaMunk
+            && y_unit == YUnit::Absorbance
+        {
+            "K-M F(R)"
+        } else {
+            y_unit.label()
+        };
+
+        let (full_lo, full_hi) = self.app.full_bounds();
+        let full_span = (full_hi - full_lo).abs().max(1.0);
+        let x_pad = 0.02 * full_span;
+        let valid_px_lo = plot_x(full_lo).min(plot_x(full_hi));
+        let valid_px_hi = plot_x(full_lo).max(plot_x(full_hi));
+        let padded_px_lo = valid_px_lo - x_pad;
+        let padded_px_hi = valid_px_hi + x_pad;
+
         let mut plot = Plot::new("spectra_main_plot")
             .set_margin_fraction(Vec2::new(0.0, 0.06))
+            .include_x(padded_px_lo)
+            .include_x(padded_px_hi)
             .x_axis_label(format!("{} ({})", kind.symbol(), kind.x_unit()))
-            .y_axis_label(y_unit.label())
+            .y_axis_label(y_axis_lbl)
             .show_grid(self.show_grid)
             .x_grid_spacer(egui_plot::uniform_grid_spacer(|input| {
                 let span = (input.bounds.1 - input.bounds.0).abs().max(1e-6);
@@ -1452,6 +1517,26 @@ impl SpectraGuiApp {
                     }
                 }
 
+                let mut ref_lines: Vec<f64> = vec![plot_x(self.app.cursor_x)];
+                if self.app.show_solvent_markers
+                    && matches!(kind, SpectrumKind::Hnmr | SpectrumKind::Cnmr)
+                {
+                    if kind == SpectrumKind::Hnmr {
+                        for &ppm in self.app.nmr_solvent.residual_h() {
+                            ref_lines.push(plot_x(ppm));
+                        }
+                        ref_lines.push(plot_x(self.app.nmr_solvent.water_h()));
+                    } else {
+                        for &ppm in self.app.nmr_solvent.residual_c() {
+                            ref_lines.push(plot_x(ppm));
+                        }
+                    }
+                }
+                let top_anchor = y_unit == YUnit::Transmittance;
+                let center_x = 0.5 * (pb.min()[0] + pb.max()[0]);
+                let left_edge = pb.min()[0] + vis_x_span * 0.06;
+                let right_edge = pb.max()[0] - vis_x_span * 0.06;
+
                 let mut placed: Vec<(f64, f64)> = Vec::new();
                 for (ox, oy, text, color) in items {
                     let mut y = oy + base_dy;
@@ -1467,14 +1552,39 @@ impl SpectraGuiApp {
                             y = oy + base_dy + step_dy * (tier as f64 + 1.0);
                         }
                     }
-                    placed.push((ox, y));
+
+                    // Keep numbers off the cursor/solvent lines and away from
+                    // the plot borders by nudging horizontally when needed.
+                    let near_line = ref_lines
+                        .iter()
+                        .any(|&lx| (lx - ox).abs() < vis_x_span * 0.025);
+                    let near_edge = ox < left_edge || ox > right_edge;
+                    let mut label_x = ox;
+                    let mut label_anchor = anchor;
+                    if near_line || near_edge {
+                        let go_right = if near_edge {
+                            ox < center_x
+                        } else {
+                            ox <= center_x
+                        };
+                        let nudge = vis_x_span * 0.012;
+                        label_x = if go_right { ox + nudge } else { ox - nudge };
+                        label_anchor = match (go_right, top_anchor) {
+                            (true, true) => egui::Align2::LEFT_TOP,
+                            (true, false) => egui::Align2::LEFT_BOTTOM,
+                            (false, true) => egui::Align2::RIGHT_TOP,
+                            (false, false) => egui::Align2::RIGHT_BOTTOM,
+                        };
+                    }
+
+                    placed.push((label_x, y));
                     plot_ui.text(
                         Text::new(
-                            PlotPoint::new(ox, y),
+                            PlotPoint::new(label_x, y),
                             RichText::new(text).font(FontId::proportional(10.5)),
                         )
                         .color(color)
-                        .anchor(anchor),
+                        .anchor(label_anchor),
                     );
                 }
             }
@@ -1500,17 +1610,14 @@ impl SpectraGuiApp {
         let px_max = bounds.max()[0];
         let py_min = bounds.min()[1];
         let py_max = bounds.max()[1];
-        let (full_lo, full_hi) = self.app.full_bounds();
-        let full_span = (full_hi - full_lo).abs().max(1.0);
-        let valid_px_lo = plot_x(full_lo).min(plot_x(full_hi));
-        let valid_px_hi = plot_x(full_lo).max(plot_x(full_hi));
+        // `full_lo`/`full_hi` and the padded X limits were resolved above.
         // Preserve the current zoom width, but never let either axis drift past the data.
         let x_width = (px_max - px_min).clamp(1e-9, full_span);
         let y_width = (py_max - py_min).clamp(1e-9, valid_y_hi - valid_y_lo);
-        let x_overflow = px_min < valid_px_lo || px_max > valid_px_hi;
+        let x_overflow = px_min < padded_px_lo || px_max > padded_px_hi;
         let y_overflow = py_min < valid_y_lo || py_max > valid_y_hi;
         if x_overflow || y_overflow {
-            let new_x0 = px_min.clamp(valid_px_lo, (valid_px_hi - x_width).max(valid_px_lo));
+            let new_x0 = px_min.clamp(padded_px_lo, (padded_px_hi - x_width).max(padded_px_lo));
             let new_y0 = py_min.clamp(valid_y_lo, (valid_y_hi - y_width).max(valid_y_lo));
             self.clamp_bounds_pending =
                 Some(([new_x0, new_y0], [new_x0 + x_width, new_y0 + y_width]));
@@ -1564,7 +1671,10 @@ impl SpectraGuiApp {
             return;
         }
         let mut open = self.show_help;
-        egui::Window::new("SPECTRA — Beginner & Lab Guide")
+        egui::Window::new(format!(
+            "SPECTRA v{} — Beginner & Lab Guide",
+            env!("CARGO_PKG_VERSION")
+        ))
             .open(&mut open)
             .default_width(640.0)
             .default_height(520.0)
