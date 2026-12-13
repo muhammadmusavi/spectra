@@ -102,7 +102,12 @@ pub struct DeconvResult {
 /// Dense linear system solver `A x = b` via Gaussian elimination with partial pivoting.
 fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     let n = b.len();
-    if n == 0 || a.len() != n || a.iter().any(|row| row.len() != n) {
+    if n == 0
+        || a.len() != n
+        || a.iter().any(|row| row.len() != n)
+        || !b.iter().all(|v| v.is_finite())
+        || a.iter().any(|row| row.iter().any(|v| !v.is_finite()))
+    {
         return None;
     }
 
@@ -119,7 +124,7 @@ fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
                 pivot_row = r;
             }
         }
-        if !pivot_val.is_finite() || pivot_val < 1e-18 {
+        if !pivot_val.is_finite() || pivot_val < 1e-15 {
             return None;
         }
         if pivot_row != col {
@@ -148,7 +153,7 @@ fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
             sum -= mat[i][c] * x[c];
         }
         let d = mat[i][i];
-        if !d.is_finite() || d.abs() < 1e-18 {
+        if !d.is_finite() || d.abs() < 1e-15 {
             return None;
         }
         x[i] = sum / d;

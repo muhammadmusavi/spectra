@@ -402,8 +402,22 @@ pub fn spectral_derivative(xs: &[f64], ys: &[f64], order: DerivOrder) -> Vec<f64
 /// O(N) symmetric pentadiagonal LDLᵀ solver for `(W + λ D₂ᵀD₂) z = W y`.
 fn pentadiag_ldlt_solve(w: &[f64], ys: &[f64], lam: f64) -> Vec<f64> {
     let n = ys.len();
-    if n < 5 {
-        return ys.to_vec();
+    if n == 0 {
+        return Vec::new();
+    }
+    let clean_fallback = || -> Vec<f64> {
+        ys.iter()
+            .map(|&v| if v.is_finite() { v } else { 0.0 })
+            .collect()
+    };
+    if n < 5
+        || w.len() != n
+        || !lam.is_finite()
+        || lam < 0.0
+        || !ys.iter().all(|v| v.is_finite())
+        || !w.iter().all(|v| v.is_finite())
+    {
+        return clean_fallback();
     }
     let mut p0 = vec![0.0_f64; n];
     let mut p1 = vec![0.0_f64; n.saturating_sub(1)];
@@ -431,7 +445,10 @@ fn pentadiag_ldlt_solve(w: &[f64], ys: &[f64], lam: f64) -> Vec<f64> {
         if i >= 2 {
             a0 -= l2[i - 2] * l2[i - 2] * d[i - 2];
         }
-        d[i] = a0.max(1e-18);
+        if !a0.is_finite() {
+            return clean_fallback();
+        }
+        d[i] = a0.max(1e-15);
 
         if i + 1 < n {
             let mut a1 = p1[i];
@@ -461,6 +478,9 @@ fn pentadiag_ldlt_solve(w: &[f64], ys: &[f64], lam: f64) -> Vec<f64> {
         }
         if i + 2 < n {
             s -= l2[i] * z[i + 2];
+        }
+        if !s.is_finite() {
+            return clean_fallback();
         }
         z[i] = s;
     }
@@ -894,8 +914,15 @@ pub fn suppress_co2_band(xs: &[f64], ys: &[f64]) -> Vec<f64> {
     if n < 4 {
         return ys.to_vec();
     }
-    let i0 = xs.partition_point(|&v| v < 2280.0);
-    let i1 = xs.partition_point(|&v| v <= 2410.0);
+    if xs[0] > xs[n - 1] {
+        let rev_x: Vec<f64> = xs[..n].iter().copied().rev().collect();
+        let rev_y: Vec<f64> = ys[..n].iter().copied().rev().collect();
+        let mut out = suppress_co2_band(&rev_x, &rev_y);
+        out.reverse();
+        return out;
+    }
+    let i0 = xs[..n].partition_point(|&v| v < 2280.0);
+    let i1 = xs[..n].partition_point(|&v| v <= 2410.0);
     if i0 == 0 || i1 >= n || i1 <= i0 {
         return ys.to_vec();
     }

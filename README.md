@@ -1,4 +1,4 @@
-# SPECTRA v0.9.2
+# SPECTRA v0.10.0
 
 **Cross-Platform Native Desktop & Terminal Workbench for FTIR, ¹H NMR, ¹³C NMR & UV-Vis Spectroscopy and Polymer Chemistry**
 
@@ -19,7 +19,7 @@ Optional **Python** (`numpy`, `scipy`, `matplotlib`) scripts are used only for 6
 
 ## Why SPECTRA? Comparison with Commercial & Open Tools
 
-| Capability | SPECTRA v0.9 | OriginPro | Bruker OPUS / Thermo OMNIC | Mestrelab Mnova |
+| Capability | SPECTRA v0.10 | OriginPro | Bruker OPUS / Thermo OMNIC | Mestrelab Mnova |
 |------------|:------------:|:---------:|:--------------------------:|:---------------:|
 | **Cost & License** | **Free / MIT Open-Source** | $$$$ Commercial | $$$$ Commercial | $$$$ Commercial |
 | **Native Windows / macOS / Linux** | **All 3 (~5–9 MB archive)** | Windows only | Windows mostly | All 3 (heavy) |
@@ -41,7 +41,10 @@ Optional **Python** (`numpy`, `scipy`, `matplotlib`) scripts are used only for 6
 
 ## Mathematical & Physical Foundations
 
-Every analytical engine in SPECTRA is implemented from scratch in pure Rust (`src/processing.rs`, `src/deconv.rs`, `src/matcher.rs`, `src/mixture.rs`, `src/digitize.rs`) with 86 automated unit tests:
+Every analytical engine in SPECTRA is implemented from scratch in pure Rust (`src/processing.rs`, `src/deconv.rs`, `src/matcher.rs`, `src/mixture.rs`, `src/digitize.rs`), verified by automated unit & mathematical validation tests (`cargo test`, `tests/math_validation.rs`) and SciPy cross-validation (`python3 python/validate_math.py`):
+
+### Optional Python Scientific Bridge (`python/sci_bridge.py`)
+Run `spectra py-check` (or `python3 python/sci_bridge.py --mode check`) to inspect installed optional Python scientific packages (`numpy`, `scipy`, `matplotlib`, `pybaselines`, `lmfit`, `scikit-learn`). `sci_bridge.py` also provides JSON-I/O modes (`baseline`, `fit`, `dsc_tga`) for optional external cross-checks without adding any Python runtime dependency to the core Rust binaries.
 
 | Engine | Mathematical Method | Physical / Analytical Role |
 |--------|--------------------|----------------------------|

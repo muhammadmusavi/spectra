@@ -640,3 +640,46 @@ pub fn run_python_digitize(
     spec.source_path = Some(img_path.display().to_string());
     Ok(spec)
 }
+
+#[allow(dead_code)]
+pub fn run_python_sci_bridge(mode: &str, payload_json: Option<&str>) -> Result<String> {
+    let (python, script) = find_python_script("sci_bridge.py")?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_in = env::temp_dir().join(format!("spectra_bridge_in_{}_{}.json", pid, stamp));
+    let tmp_out = env::temp_dir().join(format!("spectra_bridge_out_{}_{}.json", pid, stamp));
+
+    let mut cmd = Command::new(&python);
+    cmd.arg(&script)
+        .arg("--mode")
+        .arg(mode)
+        .arg("--output")
+        .arg(&tmp_out);
+
+    if let Some(payload) = payload_json {
+        fs::write(&tmp_in, payload)
+            .with_context(|| format!("Failed writing bridge payload {}", tmp_in.display()))?;
+        cmd.arg("--input").arg(&tmp_in);
+    }
+
+    let out = cmd
+        .output()
+        .with_context(|| format!("Failed executing {} {}", python.display(), script.display()))?;
+
+    let result_text = fs::read_to_string(&tmp_out).ok();
+    let _ = fs::remove_file(&tmp_in);
+    let _ = fs::remove_file(&tmp_out);
+
+    if !out.status.success() {
+        if let Some(txt) = result_text {
+            return Err(anyhow!("sci_bridge.py failed: {}", txt.trim()));
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("sci_bridge.py failed: {}", stderr.trim()));
+    }
+
+    Ok(result_text.unwrap_or_else(|| String::from_utf8_lossy(&out.stdout).to_string()))
+}

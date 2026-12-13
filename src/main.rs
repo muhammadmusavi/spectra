@@ -531,7 +531,8 @@ fn print_help() {
                    [--stacked] [--absorbance] [--baseline (AsLS) | --rubberband | --arpls]\n                 \
                    [--atr diamond|znse|ge|si | --km] [--atr-n FLOAT] [--atr-angle DEG]\n                 \
                    [--clamp-zero] [--deriv 1|2] [--norm minmax|snv|area] [--no-co2]\n                 \
-                   [--smooth 0|5|9|15] [--title \"...\"] [--dpi 600]\n\n\
+                   [--smooth 0|5|9|15] [--title \"...\"] [--dpi 600]\n  \
+           spectra py-check\n\n\
          SVG figures are rendered natively in Rust; PNG/PDF use the Python helper.\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -764,6 +765,12 @@ fn main() -> Result<()> {
 
     if args.first().map(|s| s.as_str()) == Some("convert") {
         return run_convert_cli(&args[1..]);
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("py-check") {
+        let json_out = spectra::export::run_python_sci_bridge("check", None)?;
+        println!("{}", json_out.trim());
+        return Ok(());
     }
 
     if args.first().map(|s| s.as_str()) == Some("export") {
@@ -1496,8 +1503,8 @@ mod tests {
     }
 
     #[test]
-    fn test_version_is_0_9_2() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.9.2");
+    fn test_version_is_0_10_0() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.10.0");
     }
 
     #[test]
