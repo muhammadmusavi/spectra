@@ -150,15 +150,18 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
     y_amp = max(y_max - y_min, 1e-6)
     default_fwhm = max(x_span * 0.08, 1e-3)
 
+    is_voigt = shape not in ("gaussian", "lorentzian")
+    stride = 4 if is_voigt else 3
+
     def single_peak(xv: Any, center: float, height: float, fwhm: float, eta: float) -> Any:
         dx = xv - center
         half = max(0.5 * fwhm, 1e-6)
+        if shape == "gaussian":
+            return height * np.exp(-4.0 * np.log(2.0) * (dx / max(fwhm, 1e-6)) ** 2)
+        if shape == "lorentzian":
+            return height / (1.0 + (dx / half) ** 2)
         lor = 1.0 / (1.0 + (dx / half) ** 2)
         gau = np.exp(-4.0 * np.log(2.0) * (dx / max(fwhm, 1e-6)) ** 2)
-        if shape == "gaussian":
-            return height * gau
-        if shape == "lorentzian":
-            return height * lor
         return height * (eta * lor + (1.0 - eta) * gau)
 
     def model(xv: Any, *params: float) -> Any:
@@ -166,8 +169,9 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         b1 = params[1]
         res = b0 + b1 * (xv - x[0])
         for k in range(n_peaks):
-            off = 2 + k * 4
-            c, h, w, eta = params[off : off + 4]
+            off = 2 + k * stride
+            c, h, w = params[off : off + 3]
+            eta = params[off + 3] if is_voigt else (0.0 if shape == "gaussian" else 1.0)
             res = res + single_peak(xv, c, h, w, eta)
         return res
 
@@ -176,9 +180,14 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
     ub: list[float] = [np.inf, np.inf]
     for c0 in centers_init:
         c0_f = float(c0)
-        p0.extend([c0_f, y_amp / max(n_peaks, 1), default_fwhm, 0.3])
-        lb.extend([float(np.min(x)), 0.0, 1e-4, 0.0])
-        ub.extend([float(np.max(x)), y_amp * 3.0, x_span * 2.0, 1.0])
+        if is_voigt:
+            p0.extend([c0_f, y_amp / max(n_peaks, 1), default_fwhm, 0.3])
+            lb.extend([float(np.min(x)), 0.0, 1e-4, 0.0])
+            ub.extend([float(np.max(x)), y_amp * 3.0, x_span * 2.0, 1.0])
+        else:
+            p0.extend([c0_f, y_amp / max(n_peaks, 1), default_fwhm])
+            lb.extend([float(np.min(x)), 0.0, 1e-4])
+            ub.extend([float(np.max(x)), y_amp * 3.0, x_span * 2.0])
 
     popt, _ = curve_fit(model, x, y, p0=p0, bounds=(lb, ub), maxfev=10000)
     y_fit = model(x, *popt)
@@ -188,12 +197,9 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
 
     peaks = []
     for k in range(n_peaks):
-        off = 2 + k * 4
-        c, h, w, eta = [float(v) for v in popt[off : off + 4]]
-        if shape == "gaussian":
-            eta = 0.0
-        elif shape == "lorentzian":
-            eta = 1.0
+        off = 2 + k * stride
+        c, h, w = [float(v) for v in popt[off : off + 3]]
+        eta = float(popt[off + 3]) if is_voigt else (0.0 if shape == "gaussian" else 1.0)
         peaks.append(
             {
                 "center": c,

@@ -4,7 +4,6 @@
 //! gridlines with a `max(row_median, col_median)` estimate, then traces the
 //! curve with a Viterbi dynamic program. No Python, no scipy, no network.
 
-use std::cmp::Ordering;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -26,9 +25,7 @@ fn percentile(values: &mut [f32], q: f64) -> f32 {
     }
     let q = q.clamp(0.0, 1.0);
     let idx = ((values.len() - 1) as f64 * q).round() as usize;
-    let (_, &mut v, _) = values.select_nth_unstable_by(idx, |a, b| {
-        a.partial_cmp(b).unwrap_or(Ordering::Equal)
-    });
+    let (_, &mut v, _) = values.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
     v
 }
 
@@ -37,9 +34,7 @@ fn median(values: &mut [f32]) -> f32 {
         return 0.0;
     }
     let mid = values.len() / 2;
-    let (_, &mut v, _) = values.select_nth_unstable_by(mid, |a, b| {
-        a.partial_cmp(b).unwrap_or(Ordering::Equal)
-    });
+    let (_, &mut v, _) = values.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
     v
 }
 
@@ -281,7 +276,7 @@ pub fn digitize_spectrum_image(
             }
         }
         if !cands.is_empty() {
-            cands.sort_by(|a, b| b.strength.partial_cmp(&a.strength).unwrap_or(Ordering::Equal));
+            cands.sort_by(|a, b| b.strength.total_cmp(&a.strength));
             cands.truncate(MAX_CANDS);
             valid_cols.push(c);
             col_cands.push(cands);
@@ -424,7 +419,7 @@ pub fn digitize_spectrum_image(
         }
     }
 
-    points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut x_out: Vec<f64> = Vec::with_capacity(points.len());
     let mut y_out: Vec<f64> = Vec::with_capacity(points.len());
     for (x, y) in points {

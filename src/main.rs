@@ -391,6 +391,31 @@ fn run_mix_cli(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn validate_cli_atr_optics(optics: OpticsMode, n_sample: f64, theta_deg: f64) -> Result<()> {
+    let Some(n1) = optics.atr_n1() else {
+        return Ok(());
+    };
+    let Some(crit) = spectra::processing::atr_critical_angle_deg(n1, n_sample) else {
+        bail!(
+            "Sample refractive index n2={:.2} is at or above {} (n1={:.2}); total internal reflection cannot occur.",
+            n_sample,
+            optics.status_label(),
+            n1
+        );
+    };
+    if n_sample >= n1 - 0.05 || theta_deg <= crit || n1 * theta_deg.to_radians().sin() <= n_sample + 0.02 {
+        bail!(
+            "ATR angle {:.1}° is at or below the critical angle {:.1}° for {} (n1={:.2}, n2={:.2}); total internal reflection cannot occur.",
+            theta_deg,
+            crit,
+            optics.status_label(),
+            n1,
+            n_sample
+        );
+    }
+    Ok(())
+}
+
 /// `spectra convert INPUT -o OUT.csv|OUT.jdx [--atr diamond|znse|ge|si] [--km]
 ///  [--arpls] [--baseline] [--smooth 0|5|9|15] [--absorbance]`
 fn run_convert_cli(args: &[String]) -> Result<()> {
@@ -480,6 +505,7 @@ fn run_convert_cli(args: &[String]) -> Result<()> {
 
     let input = input.ok_or_else(|| anyhow::anyhow!("Usage: spectra convert <INPUT> -o <OUT.csv|OUT.jdx>"))?;
     let output = output.ok_or_else(|| anyhow::anyhow!("convert requires -o <OUT.csv|OUT.jdx>"))?;
+    validate_cli_atr_optics(cfg.optics, cfg.atr_n_sample(), cfg.atr_angle_deg())?;
 
     let spec = load_spectrum_file(&input, None)?;
     let (xs, ys, y_unit) = process_trace(&spec, cfg);
@@ -903,6 +929,12 @@ fn main() -> Result<()> {
             }
             i += 1;
         }
+
+        validate_cli_atr_optics(
+            optics,
+            atr_n_sample_milli as f64 / 1000.0,
+            atr_angle_deci_deg as f64 / 10.0,
+        )?;
 
         return run_headless_export(
             files,
@@ -1503,8 +1535,8 @@ mod tests {
     }
 
     #[test]
-    fn test_version_is_0_10_0() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.10.0");
+    fn test_version_is_0_10_1() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.10.1");
     }
 
     #[test]
